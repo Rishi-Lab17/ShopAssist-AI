@@ -1,0 +1,115 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="20dp">
+
+        <TextView
+            android:id="@+id/tvDetailsTitle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Alert Details"
+            android:textColor="@color/ink_text"
+            android:textSize="18sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/tvDetailsProduct"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:textColor="@color/ink_text"
+            android:textSize="15sp"
+            android:textStyle="bold"
+            android:text="Product: -" />
+
+        <TextView
+            android:id="@+id/tvDetailsStore"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:textColor="@color/accent_purple"
+            android:textSize="13sp"
+            android:textStyle="bold"
+            android:text="Store: Any store" />
+
+        <TextView
+            android:id="@+id/tvDetailsTargetPrice"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:textColor="@color/primary_blue"
+            android:textSize="14sp"
+            android:textStyle="bold"
+            android:text="Target Price: -" />
+
+        <TextView
+            android:id="@+id/tvDetailsCurrentPrice"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:textColor="@color/ink_text"
+            android:textSize="14sp"
+            android:text="Current Price: -" />
+
+        <TextView
+            android:id="@+id/tvDetailsStatus"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:textColor="@color/online_green"
+            android:textSize="13sp"
+            android:textStyle="bold"
+            android:text="Status: -" />
+
+        <TextView
+            android:id="@+id/tvDetailsEmail"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:textColor="@color/muted_text"
+            android:textSize="12sp"
+            android:text="Notification Email: -" />
+
+        <TextView
+            android:id="@+id/tvDetailsUrl"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:textColor="@color/primary_blue"
+            android:textSize="12sp"
+            android:text="Product Link: -" />
+
+        <TextView
+            android:id="@+id/tvDetailsLastChecked"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:textColor="@color/muted_text"
+            android:textSize="12sp"
+            android:text="Last Checked: -" />
+
+        <TextView
+            android:id="@+id/tvDetailsNextCheck"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:textColor="@color/muted_text"
+            android:textSize="12sp"
+            android:text="Next Scheduled Check: -" />
+
+        <TextView
+            android:id="@+id/tvDetailsCreatedAt"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:textColor="@color/muted_text"
+            android:textSize="12sp"
+            android:text="Created At: -" />
+    </LinearLayout>
+</ScrollView>

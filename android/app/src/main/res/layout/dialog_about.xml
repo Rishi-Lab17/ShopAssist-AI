@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:gravity="center_horizontal"
+    android:orientation="vertical"
+    android:padding="24dp">
+
+    <ImageView
+        android:layout_width="72dp"
+        android:layout_height="72dp"
+        android:src="@drawable/ic_shopassist_logo"
+        android:contentDescription="ShopAssist AI Logo" />
+
+    <TextView
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:text="ShopAssist AI"
+        android:textColor="@color/ink_text"
+        android:textSize="22sp"
+        android:textStyle="bold" />
+
+    <TextView
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="2dp"
+        android:text="Version 1.0.0 (Native Release)"
+        android:textColor="@color/primary_blue"
+        android:textSize="13sp"
+        android:textStyle="bold" />
+
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="16dp"
+        android:gravity="center"
+        android:text="ShopAssist AI is an intelligent e-commerce shopping companion built with Kotlin, Coroutines, Material Design 3, Google Gemini AI and SerpApi live product indexing."
+        android:textColor="@color/ink_text"
+        android:textSize="14sp"
+        android:lineSpacingExtra="3dp" />
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:layout_marginTop="16dp"
+        android:layout_marginBottom="16dp"
+        android:background="@color/divider_line" />
+
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="• Native Kotlin Coroutines &amp; REST Client\n• Real Google Gemini 1.5 Flash Support\n• Live SearchApi Google Shopping Price Comparison\n• SQLite 24-Hour Price-Drop Alert Tracker\n• Developer: Rishi Lab"
+        android:textColor="@color/muted_text"
+        android:textSize="13sp"
+        android:lineSpacingExtra="4dp" />
+</LinearLayout>

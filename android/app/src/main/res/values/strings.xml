@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">ShopAssist AI</string>
+    <string name="app_subtitle">AI-powered E-commerce Customer Support</string>
+    <string name="status_connected">Connected</string>
+    <string name="status_connecting">Connecting…</string>
+    <string name="status_disconnected">Disconnected</string>
+    <string name="server_settings_title">Backend Server Settings</string>
+    <string name="server_url_hint">http://192.168.31.5:5000</string>
+    <string name="server_url_label">Server Address (HTTP / HTTPS)</string>
+    <string name="btn_connect">Save &amp; Connect</string>
+    <string name="btn_test">Test Connection</string>
+    <string name="btn_cancel">Cancel</string>
+    <string name="btn_retry">Retry Connection</string>
+    <string name="btn_configure">Configure Server</string>
+    <string name="error_connection_title">Cannot Reach ShopAssist Server</string>
+    <string name="error_connection_message">Unable to connect to the backend server. Make sure the Flask application is running on your computer and both devices are on the same Wi-Fi network.</string>
+    <string name="troubleshooting_tip_1">1. Run: python backend.py on your PC</string>
+    <string name="troubleshooting_tip_2">2. Ensure phone and PC are on the same Wi-Fi network</string>
+    <string name="troubleshooting_tip_3">3. Check PC IPv4 address using ipconfig</string>
+    <string name="troubleshooting_tip_4">4. Check Windows Firewall allows connections on port 5000</string>
+    <string name="exit_prompt">Press back again to exit ShopAssist</string>
+    <string name="menu_refresh">Refresh</string>
+    <string name="menu_settings">Server Settings</string>
+</resources>

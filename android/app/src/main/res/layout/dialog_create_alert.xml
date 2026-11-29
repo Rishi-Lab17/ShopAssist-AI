@@ -1,0 +1,116 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="20dp">
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Create Price-Drop Alert"
+            android:textColor="@color/ink_text"
+            android:textSize="18sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:text="Set a target price and we'll automatically track it every 24 hours."
+            android:textColor="@color/muted_text"
+            android:textSize="13sp" />
+
+        <!-- Product Name (Required) -->
+        <com.google.android.material.textfield.TextInputLayout
+            android:id="@+id/tilAlertProduct"
+            style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:hint="Product Name / Model *">
+
+            <com.google.android.material.textfield.TextInputEditText
+                android:id="@+id/etAlertProduct"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:inputType="textCapWords"
+                android:textColor="@color/ink_text" />
+        </com.google.android.material.textfield.TextInputLayout>
+
+        <!-- Target Price (Required) -->
+        <com.google.android.material.textfield.TextInputLayout
+            android:id="@+id/tilAlertPrice"
+            style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:hint="Target Price ($) *"
+            app:prefixText="$">
+
+            <com.google.android.material.textfield.TextInputEditText
+                android:id="@+id/etAlertPrice"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:inputType="numberDecimal"
+                android:textColor="@color/ink_text" />
+        </com.google.android.material.textfield.TextInputLayout>
+
+        <!-- Store Selector (Optional / Default Any store) -->
+        <com.google.android.material.textfield.TextInputLayout
+            android:id="@+id/tilAlertStore"
+            style="@style/Widget.Material3.TextInputLayout.OutlinedBox.ExposedDropdownMenu"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:hint="Target Store">
+
+            <AutoCompleteTextView
+                android:id="@+id/actvAlertStore"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:inputType="none"
+                android:text="Any store"
+                android:textColor="@color/ink_text" />
+        </com.google.android.material.textfield.TextInputLayout>
+
+        <!-- Web URL (Optional) -->
+        <com.google.android.material.textfield.TextInputLayout
+            android:id="@+id/tilAlertUrl"
+            style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:hint="Product Link (Optional)">
+
+            <com.google.android.material.textfield.TextInputEditText
+                android:id="@+id/etAlertUrl"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:inputType="textUri"
+                android:textColor="@color/ink_text" />
+        </com.google.android.material.textfield.TextInputLayout>
+
+        <!-- Email (Optional) -->
+        <com.google.android.material.textfield.TextInputLayout
+            android:id="@+id/tilAlertEmail"
+            style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:hint="Notification Email (Optional)">
+
+            <com.google.android.material.textfield.TextInputEditText
+                android:id="@+id/etAlertEmail"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:inputType="textEmailAddress"
+                android:textColor="@color/ink_text" />
+        </com.google.android.material.textfield.TextInputLayout>
+    </LinearLayout>
+</ScrollView>

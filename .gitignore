@@ -1,0 +1,53 @@
+# Secrets and environment configurations
+.env
+.env.*
+!.env.example
+
+# Virtual environments
+.venv/
+venv/
+ENV/
+env/
+
+# Python cache and compiled bytecode
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+
+# SQLite databases and WAL files (all variants)
+*.sqlite
+*.sqlite3
+*.sqlite3-shm
+*.sqlite3-wal
+*.db
+*.db-shm
+*.db-wal
+
+# Locks
+*.lock
+scheduler.lock
+
+# Cloud & deployment local caches
+.railway/
+
+# Android build outputs, local configs, and caches
+android/local.properties
+android/.gradle/
+android/build/
+android/app/build/
+.gradle/
+build/
+
+# Signing keys and keystores (CRITICAL: never commit)
+*.jks
+*.keystore
+android/*.jks
+android/keystore/
+android/app/*.jks
+
+# IDE configuration and temporary files
+.idea/
+*.iml
+.vscode/
+*.log

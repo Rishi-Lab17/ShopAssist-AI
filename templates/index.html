@@ -1,0 +1,819 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f5f7fb">
+  <title>ShopAssist AI — Customer Support</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --ink: #19233a;
+      --muted: #6f7b91;
+      --line: #e7ebf2;
+      --blue: #315eea;
+      --blue-dark: #254dcc;
+      --surface: #fff;
+      --background: #f5f7fb;
+      --shadow: 0 22px 70px rgba(31, 47, 84, .12);
+    }
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    body {
+      min-height: 100vh;
+      margin: 0;
+      padding: 32px 18px;
+      display: grid;
+      place-items: center;
+      background:
+        radial-gradient(ellipse at 12% 4%, rgba(85, 124, 246, .12), transparent 34%),
+        radial-gradient(ellipse at 91% 92%, rgba(122, 101, 235, .10), transparent 31%),
+        var(--background);
+      color: var(--ink);
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+    button, input, select { font: inherit; touch-action: manipulation; }
+    .app {
+      width: min(100%, 790px);
+      height: min(850px, calc(100vh - 64px));
+      min-height: 560px;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      border: 1px solid rgba(220, 226, 237, .9);
+      border-radius: 24px;
+      background: var(--surface);
+      box-shadow: var(--shadow);
+    }
+    .topbar {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      padding: 21px 26px;
+      border-bottom: 1px solid var(--line);
+    }
+    .brand-icon {
+      width: 46px;
+      height: 46px;
+      display: grid;
+      place-items: center;
+      flex: 0 0 auto;
+      border-radius: 15px;
+      background: linear-gradient(145deg, #416ef5, #704de0);
+      color: white;
+      box-shadow: 0 7px 16px rgba(67, 91, 223, .25);
+    }
+    .brand-icon svg { width: 25px; height: 25px; }
+    .brand-name { margin: 0; font-size: 17px; font-weight: 750; letter-spacing: -.35px; }
+    .brand-subtitle { margin: 4px 0 0; color: var(--muted); font-size: 12px; }
+    .online {
+      margin-left: auto;
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      color: #557064;
+      font-size: 12px;
+      font-weight: 600;
+    }
+    .online::before { width: 7px; height: 7px; border-radius: 50%; background: #28b77a; content: ""; }
+    .welcome {
+      padding: 22px 27px 16px;
+      background: linear-gradient(180deg, #fcfdff, #fff);
+    }
+    .welcome h1 { margin: 0; font-size: clamp(20px, 3vw, 25px); letter-spacing: -.75px; }
+    .welcome p { margin: 7px 0 0; color: var(--muted); font-size: 14px; line-height: 1.55; }
+    .view-switch { display: inline-flex; gap: 4px; margin-top: 15px; padding: 4px; border: 1px solid var(--line); border-radius: 12px; background: #f7f8fb; }
+    .view-tab { border: 0; border-radius: 9px; padding: 8px 12px; background: transparent; color: var(--muted); cursor: pointer; font-size: 12px; font-weight: 650; }
+    .view-tab[aria-pressed="true"] { background: #fff; color: var(--blue); box-shadow: 0 1px 4px #1b2e5a1a; }
+    .chat {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 14px 27px 20px;
+      scroll-behavior: smooth;
+    }
+    .compare { flex: 1; min-height: 0; overflow-y: auto; padding: 15px 27px 22px; }
+    .compare h2 { margin: 0; font-size: 19px; letter-spacing: -.35px; }
+    .compare-intro { margin-bottom: 16px; }
+    .compare-intro p, .compare-note { margin: 6px 0 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
+    .product-search { display: flex; gap: 8px; margin-bottom: 12px; }
+    .product-search input { flex: 1; min-width: 0; height: 44px; padding: 0 12px; border: 1px solid #dce1ea; border-radius: 11px; outline: none; }
+    .product-search input:focus, .price-row input:focus, .price-row select:focus { border-color: #8198f5; box-shadow: 0 0 0 3px rgba(49, 94, 234, .1); }
+    .primary-small { border: 0; border-radius: 11px; padding: 0 14px; background: var(--blue); color: #fff; cursor: pointer; font-size: 12px; font-weight: 650; }
+    .search-shortcuts { display: flex; flex-wrap: wrap; gap: 7px; margin: 0 0 17px; }
+    .search-shortcuts a { display: inline-flex; padding: 7px 10px; border: 1px solid #dce4ff; border-radius: 999px; color: #3854b4; background: #f7f8ff; font-size: 11px; text-decoration: none; }
+    .price-section-title { margin: 13px 0 8px; font-size: 13px; font-weight: 700; }
+    .price-table-wrap { overflow-x: auto; }
+    .price-table { min-width: 590px; }
+    .price-head, .price-row { display: grid; grid-template-columns: minmax(125px, 1.25fr) minmax(105px, 1fr) minmax(100px, .9fr) minmax(100px, .9fr) 34px; gap: 8px; align-items: center; }
+    .price-head { padding: 0 4px 6px; color: var(--muted); font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .4px; }
+    .price-row { margin-bottom: 7px; }
+    .price-row select, .price-row input { width: 100%; height: 39px; min-width: 0; padding: 0 9px; border: 1px solid #dce1ea; border-radius: 9px; outline: none; background: #fff; color: var(--ink); font-size: 12px; }
+    .price-row input::placeholder { color: #9aa3b2; }
+    .price-total { color: var(--ink); font-size: 12px; font-weight: 700; white-space: nowrap; }
+    .price-row.is-lowest select, .price-row.is-lowest input { border-color: #63bd95; background: #f2fbf6; }
+    .price-row.is-lowest .price-total { color: #168254; }
+    .remove-price { width: 30px; height: 30px; border: 0; border-radius: 8px; background: #f3f5f9; color: #788398; cursor: pointer; font-size: 17px; }
+    .compare-actions { display: flex; align-items: center; gap: 12px; margin: 10px 0 12px; }
+    .add-price { border: 1px solid #dce4ff; border-radius: 9px; padding: 8px 10px; background: #f7f8ff; color: #3854b4; cursor: pointer; font-size: 11px; font-weight: 650; }
+    .compare-result { padding: 12px 14px; border: 1px solid #dfe7ff; border-radius: 12px; background: #f7f9ff; color: #26375e; font-size: 13px; line-height: 1.5; }
+    .compare-result.best { border-color: #b6e1cd; background: #f2fbf6; color: #176b48; }
+    .compare-note { margin-top: 10px; font-size: 11px; }
+    .watchlist { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--line); }
+    .watchlist h3 { margin: 0; font-size: 14px; }
+    .watchlist-intro { margin: 5px 0 11px; color: var(--muted); font-size: 11px; line-height: 1.5; }
+    .watch-add-form { display: flex; gap: 8px; margin-bottom: 12px; }
+    .watch-add-form input, .watch-add-form select { min-width: 0; height: 39px; padding: 0 10px; border: 1px solid #dce1ea; border-radius: 9px; outline: none; background: #fff; }
+    .watch-add-form input { width: 150px; }
+    .watch-add-form select { flex: 1; }
+    .watch-add-form button, .watch-card button { border: 1px solid #dce4ff; border-radius: 9px; padding: 8px 10px; background: #f7f8ff; color: #3854b4; cursor: pointer; font-size: 11px; font-weight: 650; }
+    .watchlist-controls { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+    .watchlist-items { display: grid; gap: 8px; }
+    .watch-card { padding: 11px 12px; border: 1px solid var(--line); border-radius: 11px; background: #fff; }
+    .watch-card strong { font-size: 12px; }
+    .watch-card p { margin: 5px 0 8px; color: var(--muted); font-size: 11px; line-height: 1.45; }
+    .watch-card .target-met { color: #168254; font-weight: 700; }
+    .watch-card-actions { display: flex; gap: 7px; }
+    .message-row { display: flex; align-items: flex-end; gap: 9px; margin: 13px 0; }
+    .message-row.user-row { justify-content: flex-end; }
+    .avatar {
+      width: 28px;
+      height: 28px;
+      display: grid;
+      place-items: center;
+      flex: 0 0 auto;
+      border-radius: 10px;
+      background: #edf1ff;
+      color: #3f5dda;
+      font-size: 11px;
+      font-weight: 800;
+    }
+    .bubble {
+      max-width: min(78%, 570px);
+      padding: 12px 15px;
+      border-radius: 17px 17px 17px 5px;
+      background: #f1f3f8;
+      color: #273249;
+      font-size: 14px;
+      line-height: 1.55;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+    .bubble a { color: #3155c9; font-weight: 650; text-underline-offset: 2px; }
+    .user-row .bubble a { color: #fff; }
+    .user-row .bubble {
+      border-radius: 17px 17px 5px 17px;
+      background: var(--blue);
+      color: #fff;
+    }
+    .typing { display: inline-flex; align-items: center; gap: 4px; min-width: 56px; }
+    .typing i { width: 6px; height: 6px; border-radius: 50%; background: #8792a6; animation: bounce 1s infinite ease-in-out; }
+    .typing i:nth-child(2) { animation-delay: .14s; }
+    .typing i:nth-child(3) { animation-delay: .28s; }
+    @keyframes bounce { 0%, 60%, 100% { transform: translateY(0); opacity: .55; } 30% { transform: translateY(-4px); opacity: 1; } }
+    .bottom {
+      padding: 15px 22px 19px;
+      border-top: 1px solid var(--line);
+      background: #fff;
+    }
+    .suggestions { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 14px; }
+    .suggestion {
+      padding: 8px 12px;
+      border: 1px solid #dce4ff;
+      border-radius: 999px;
+      background: #f7f8ff;
+      color: #3854b4;
+      cursor: pointer;
+      font-size: 12px;
+      transition: background .15s, border-color .15s, transform .15s;
+    }
+    .suggestion:hover { transform: translateY(-1px); border-color: #aebfff; background: #eff2ff; }
+    .official-links { display: flex; flex-wrap: wrap; gap: 7px 16px; margin: -4px 0 13px; color: var(--muted); font-size: 11px; }
+    .official-links a { color: #3854b4; text-decoration: none; font-weight: 650; }
+    .official-links a:hover { text-decoration: underline; }
+    .composer { display: flex; align-items: center; gap: 10px; }
+    .composer input {
+      width: 100%;
+      min-width: 0;
+      height: 49px;
+      padding: 0 15px;
+      border: 1px solid #dce1ea;
+      border-radius: 13px;
+      outline: none;
+      background: #fff;
+      color: var(--ink);
+      font-size: 14px;
+      transition: border-color .15s, box-shadow .15s;
+    }
+    .composer input::placeholder { color: #98a1b1; }
+    .composer input:focus { border-color: #8198f5; box-shadow: 0 0 0 3px rgba(49, 94, 234, .1); }
+    .send {
+      height: 49px;
+      padding: 0 19px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      flex: 0 0 auto;
+      border: 0;
+      border-radius: 13px;
+      background: var(--blue);
+      color: #fff;
+      cursor: pointer;
+      font-size: 14px;
+      font-weight: 650;
+      transition: background .15s, transform .15s;
+    }
+    .send:hover:not(:disabled) { transform: translateY(-1px); background: var(--blue-dark); }
+    .send:disabled { cursor: wait; opacity: .7; }
+    .send svg { width: 16px; height: 16px; }
+    .hint { margin: 10px 0 0; text-align: center; color: #98a1b1; font-size: 11px; }
+    @media (max-width: 600px) {
+      body { display: block; padding: 0; background: #fff; }
+      .app { width: 100%; height: 100vh; height: 100dvh; min-height: 100%; border: 0; border-radius: 0; box-shadow: none; }
+      .topbar { padding: max(14px, env(safe-area-inset-top)) 18px 12px; }
+      .brand-icon { width: 41px; height: 41px; }
+      .welcome { padding: 18px 18px 12px; }
+      .chat { padding: 9px 17px 15px; -webkit-overflow-scrolling: touch; }
+      .compare { padding: 11px 16px 16px; -webkit-overflow-scrolling: touch; }
+      .product-search { flex-wrap: wrap; }
+      .product-search input { flex-basis: 100%; }
+      .primary-small { height: 42px; min-height: 42px; }
+      .price-table-wrap { -webkit-overflow-scrolling: touch; }
+      .watch-add-form { flex-wrap: wrap; }
+      .watch-add-form input, .watch-add-form select { flex: 1 1 42%; width: auto; height: 42px; }
+      .watch-add-form button { flex: 1 0 100%; height: 42px; }
+      .bubble { max-width: 88%; }
+      .bottom { padding: 12px 14px max(14px, env(safe-area-inset-bottom)); }
+      .suggestions { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 5px; -webkit-overflow-scrolling: touch; }
+      .suggestion { flex: 0 0 auto; min-height: 36px; }
+      .official-links { flex-wrap: nowrap; overflow-x: auto; white-space: nowrap; padding-bottom: 5px; -webkit-overflow-scrolling: touch; }
+      .composer { gap: 8px; }
+      .send { padding: 0 16px; min-width: 68px; }
+      .hint { margin-top: 8px; }
+    }
+    @media (prefers-reduced-motion: reduce) { *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; transition-duration: .01ms !important; } }
+  </style>
+</head>
+<body>
+  <main class="app">
+    <header class="topbar">
+      <div class="brand-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none"><path d="M4 8.5h16l-1.1 10.1a1.5 1.5 0 0 1-1.5 1.4H6.6a1.5 1.5 0 0 1-1.5-1.4L4 8.5Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M8.2 9V6.8a3.8 3.8 0 1 1 7.6 0V9M9 13.1h.01M15 13.1h.01" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+      </div>
+      <div>
+        <p class="brand-name">ShopAssist AI</p>
+      <p class="brand-subtitle">AI-powered e-commerce customer support</p>
+      </div>
+      <span class="online">Here to help</span>
+    </header>
+
+    <section class="welcome" aria-label="Welcome">
+      <h1>Hi there!</h1>
+      <p>Help with Amazon, Flipkart, Myntra, Meesho, AJIO, Nykaa, Tata CLiQ, and more.</p>
+      <nav class="view-switch" aria-label="ShopAssist features">
+        <button id="chat-tab" class="view-tab" type="button" aria-pressed="true">Support chat</button>
+        <button id="compare-tab" class="view-tab" type="button" aria-pressed="false">Compare prices</button>
+      </nav>
+    </section>
+
+    <section id="chat" class="chat" aria-label="Conversation" aria-live="polite" aria-relevant="additions">
+      <div class="message-row">
+        <div class="avatar" aria-hidden="true">SA</div>
+        <div class="bubble">Welcome to ShopAssist! I can help with product questions, orders, payments, returns, and refunds across online stores. I can give general guidance, but I can't access store accounts or live orders.</div>
+      </div>
+    </section>
+
+    <section id="compare-panel" class="compare" aria-label="Product price comparison" hidden>
+      <div class="compare-intro">
+        <h2>Compare product prices</h2>
+        <p>Search for the same product across stores, then compare its price and delivery cost here.</p>
+      </div>
+      <form id="product-search-form" class="product-search">
+        <input id="compare-product" type="text" maxlength="160" placeholder="Product name and exact model or size" aria-label="Product to compare" required>
+        <button class="primary-small" type="submit">Find listings</button>
+      </form>
+      <div id="search-shortcuts" class="search-shortcuts" aria-label="Product search links" hidden>
+        <a id="shopping-search" target="_blank" rel="noopener noreferrer">Google Shopping ↗</a>
+        <a data-store-search="Amazon India" target="_blank" rel="noopener noreferrer">Amazon ↗</a>
+        <a data-store-search="Flipkart" target="_blank" rel="noopener noreferrer">Flipkart ↗</a>
+        <a data-store-search="Myntra" target="_blank" rel="noopener noreferrer">Myntra ↗</a>
+        <a data-store-search="Meesho" target="_blank" rel="noopener noreferrer">Meesho ↗</a>
+        <a data-store-search="AJIO" target="_blank" rel="noopener noreferrer">AJIO ↗</a>
+        <a data-store-search="Nykaa" target="_blank" rel="noopener noreferrer">Nykaa ↗</a>
+        <a data-store-search="Tata CLiQ" target="_blank" rel="noopener noreferrer">Tata CLiQ ↗</a>
+      </div>
+
+      <h3 class="price-section-title">Enter the prices you find</h3>
+      <div class="price-table-wrap">
+        <div class="price-table">
+          <div class="price-head" aria-hidden="true">
+            <span>Store</span><span>Item price (₹)</span><span>Delivery (₹)</span><span>Total (₹)</span><span></span>
+          </div>
+          <div id="price-rows"></div>
+        </div>
+      </div>
+      <div class="compare-actions">
+        <button id="add-price-row" class="add-price" type="button">+ Add another store</button>
+      </div>
+      <div id="compare-result" class="compare-result" aria-live="polite">Enter a product price and delivery charge for at least two stores to compare totals.</div>
+      <section class="watchlist" aria-label="Price watchlist">
+        <h3>Automatic price-drop alerts</h3>
+        <p class="watchlist-intro">ShopAssist checks Google Shopping once every 24 hours while the server is running. Add a SerpApi key to enable automatic checks.</p>
+        <p id="alert-config-hint" class="watchlist-intro" aria-live="polite"></p>
+        <form id="watch-add-form" class="watch-add-form">
+          <input id="watch-target" type="number" min="0" step="0.01" placeholder="Target price ₹" aria-label="Target price in rupees" required>
+          <select id="watch-store" aria-label="Store to monitor">
+            <option>Any store</option>
+            <option>Amazon India</option>
+            <option>Flipkart</option>
+            <option>Myntra</option>
+            <option>Meesho</option>
+            <option>AJIO</option>
+            <option>Nykaa</option>
+            <option>Tata CLiQ</option>
+          </select>
+          <button type="submit">Start alert</button>
+        </form>
+        <p id="watchlist-status" class="watchlist-intro" aria-live="polite"></p>
+        <div class="watchlist-controls">
+          <button id="enable-browser-alerts" class="add-price" type="button">Enable browser notifications</button>
+          <span id="notification-status" class="watchlist-intro"></span>
+        </div>
+        <div id="watchlist-items" class="watchlist-items" aria-live="polite"></div>
+      </section>
+      <p class="compare-note">Automated prices come from Google Shopping search results and can match a similar variant. Confirm the exact model, seller, delivery charge, and warranty before buying. Browser notifications require permission and this page to remain open; the Flask server must also stay running.</p>
+    </section>
+
+    <footer class="bottom">
+      <nav id="chat-suggestions" class="suggestions" aria-label="Common questions">
+        <button class="suggestion" type="button" data-message="I have a question about a product. What details should I check before buying?">Product help</button>
+        <button class="suggestion" type="button" data-message="How can I track an online order?">Track an order</button>
+        <button class="suggestion" type="button" data-message="How do returns and refunds usually work for online orders?">Returns &amp; refunds</button>
+        <button class="suggestion" type="button" data-message="Can you explain common online payment options?">Payments</button>
+        <button class="suggestion" type="button" data-message="How do I contact support on Myntra, Meesho, AJIO, Nykaa, or Tata CLiQ?">Other stores</button>
+      </nav>
+      <nav class="official-links" aria-label="Official support websites">
+        <span>Official help:</span>
+        <a href="https://www.amazon.in/gp/help/customer/contact-us" target="_blank" rel="noopener noreferrer">Amazon Customer Service ↗</a>
+        <a href="https://www.flipkart.com/helpcentre" target="_blank" rel="noopener noreferrer">Flipkart Help Center ↗</a>
+        <a href="https://www.myntra.com/contactus" target="_blank" rel="noopener noreferrer">Myntra ↗</a>
+        <a href="https://www.ajio.com/selfcare" target="_blank" rel="noopener noreferrer">AJIO ↗</a>
+        <a href="https://support.nykaa.com/" target="_blank" rel="noopener noreferrer">Nykaa ↗</a>
+        <a href="https://www.tatacliq.com/terms/contactus" target="_blank" rel="noopener noreferrer">Tata CLiQ ↗</a>
+        <span>Meesho: Account &gt; Help Center in app</span>
+      </nav>
+      <form id="composer" class="composer">
+        <input id="message" type="text" maxlength="2000" autocomplete="off" placeholder="Ask us anything..." aria-label="Your message">
+        <button id="send" class="send" type="submit">
+          <span>Send</span>
+          <svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="m3 10 14-7-4.7 14-2.5-5.2L3 10Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="m9.8 11.8 3.4-3.4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+        </button>
+      </form>
+      <p class="hint">Independent guide, not affiliated with these stores. Policies vary; verify account details with the store. Never share passwords or OTPs.</p>
+    </footer>
+  </main>
+  <script>
+    const chat = document.getElementById('chat');
+    const form = document.getElementById('composer');
+    const input = document.getElementById('message');
+    const sendButton = document.getElementById('send');
+    const history = [];
+    let sending = false;
+    const comparePanel = document.getElementById('compare-panel');
+    const compareTab = document.getElementById('compare-tab');
+    const chatTab = document.getElementById('chat-tab');
+    const suggestionNav = document.getElementById('chat-suggestions');
+    const productSearchForm = document.getElementById('product-search-form');
+    const productSearchInput = document.getElementById('compare-product');
+    const searchShortcuts = document.getElementById('search-shortcuts');
+    const priceRows = document.getElementById('price-rows');
+    const compareResult = document.getElementById('compare-result');
+    const watchTargetInput = document.getElementById('watch-target');
+    const watchStoreSelect = document.getElementById('watch-store');
+    const watchlistItems = document.getElementById('watchlist-items');
+    const watchlistStatus = document.getElementById('watchlist-status');
+    const alertConfigHint = document.getElementById('alert-config-hint');
+    const notificationStatus = document.getElementById('notification-status');
+    let watchlist = [];
+    let alertProviderConfigured = false;
+    let currentBestQuote = null;
+    const stores = [
+      { name: 'Amazon India', domain: 'amazon.in' },
+      { name: 'Flipkart', domain: 'flipkart.com' },
+      { name: 'Myntra', domain: 'myntra.com' },
+      { name: 'Meesho', domain: 'meesho.com' },
+      { name: 'AJIO', domain: 'ajio.com' },
+      { name: 'Nykaa', domain: 'nykaa.com' },
+      { name: 'Tata CLiQ', domain: 'tatacliq.com' },
+      { name: 'Other store', domain: '' }
+    ];
+
+    function setView(view) {
+      const showChat = view === 'chat';
+      chat.hidden = !showChat;
+      comparePanel.hidden = showChat;
+      suggestionNav.hidden = !showChat;
+      form.hidden = !showChat;
+      chatTab.setAttribute('aria-pressed', String(showChat));
+      compareTab.setAttribute('aria-pressed', String(!showChat));
+      if (showChat) input.focus();
+      else {
+        productSearchInput.focus();
+        refreshPriceAlerts();
+      }
+    }
+
+    function addPriceRow(selectedStore = '') {
+      if (priceRows.children.length >= 12) return;
+      const row = document.createElement('div');
+      row.className = 'price-row';
+      row.dataset.priceRow = 'true';
+
+      const storeSelect = document.createElement('select');
+      storeSelect.setAttribute('aria-label', 'Shopping website');
+      stores.forEach(store => {
+        const option = document.createElement('option');
+        option.value = store.name;
+        option.textContent = store.name;
+        storeSelect.appendChild(option);
+      });
+      if (selectedStore) storeSelect.value = selectedStore;
+
+      const itemPrice = document.createElement('input');
+      itemPrice.type = 'number';
+      itemPrice.min = '0';
+      itemPrice.step = '0.01';
+      itemPrice.placeholder = 'Required';
+      itemPrice.setAttribute('aria-label', 'Item price in rupees');
+
+      const delivery = document.createElement('input');
+      delivery.type = 'number';
+      delivery.min = '0';
+      delivery.step = '0.01';
+      delivery.value = '0';
+      delivery.setAttribute('aria-label', 'Delivery fee in rupees');
+
+      const total = document.createElement('span');
+      total.className = 'price-total';
+      total.textContent = '—';
+
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.className = 'remove-price';
+      remove.textContent = '×';
+      remove.setAttribute('aria-label', 'Remove this store');
+      remove.addEventListener('click', () => {
+        row.remove();
+        updateComparison();
+      });
+
+      row.append(storeSelect, itemPrice, delivery, total, remove);
+      row.addEventListener('input', updateComparison);
+      row.addEventListener('change', updateComparison);
+      priceRows.appendChild(row);
+      updateComparison();
+    }
+
+    function formatRupees(amount) {
+      return new Intl.NumberFormat('en-IN', {
+        style: 'currency', currency: 'INR', maximumFractionDigits: 2
+      }).format(amount);
+    }
+
+    function updateComparison() {
+      const entries = [];
+      priceRows.querySelectorAll('[data-price-row]').forEach(row => {
+        row.classList.remove('is-lowest');
+        const inputs = row.querySelectorAll('input');
+        const priceText = inputs[0].value.trim();
+        const deliveryText = inputs[1].value.trim();
+        const item = Number(priceText);
+        const shipping = deliveryText ? Number(deliveryText) : 0;
+        const totalEl = row.querySelector('.price-total');
+        if (priceText && Number.isFinite(item) && item >= 0 && Number.isFinite(shipping) && shipping >= 0) {
+          const total = item + shipping;
+          totalEl.textContent = formatRupees(total);
+          entries.push({ row, store: row.querySelector('select').value, total });
+        } else {
+          totalEl.textContent = '—';
+        }
+      });
+
+      compareResult.classList.remove('best');
+      if (entries.length === 0) {
+        currentBestQuote = null;
+        compareResult.textContent = 'Enter a product price and delivery charge for at least two stores to compare totals.';
+        return;
+      }
+      const lowest = Math.min(...entries.map(entry => entry.total));
+      const bestEntries = entries.filter(entry => entry.total === lowest);
+      bestEntries.forEach(entry => entry.row.classList.add('is-lowest'));
+      currentBestQuote = { store: bestEntries.map(entry => entry.store).join(' / '), total: lowest };
+      if (entries.length === 1) {
+        compareResult.textContent = `${entries[0].store} total: ${formatRupees(lowest)}. Add another store price to compare.`;
+        return;
+      }
+      const highest = Math.max(...entries.map(entry => entry.total));
+      const bestNames = bestEntries.map(entry => entry.store).join(' and ');
+      compareResult.classList.add('best');
+      compareResult.textContent = highest === lowest
+        ? `${bestNames} are tied for the lowest total at ${formatRupees(lowest)}.`
+        : `${bestNames} ${bestEntries.length === 1 ? 'has' : 'have'} the lowest total at ${formatRupees(lowest)} — ${formatRupees(highest - lowest)} less than the highest entered total.`;
+    }
+
+    async function refreshPriceAlerts() {
+      try {
+        const response = await fetch('/api/price-alerts');
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.message || 'Could not load price alerts.');
+        alertProviderConfigured = Boolean(data.configured);
+        watchlist = Array.isArray(data.alerts) ? data.alerts : [];
+        alertConfigHint.textContent = alertProviderConfigured
+          ? `Automatic checks run every ${data.interval_hours} hours. This setup supports up to ${data.max_alerts} active alerts.`
+          : 'To enable automatic checks, add SERPAPI_API_KEY to the server .env file and restart ShopAssist.';
+        renderWatchlist();
+        checkBrowserNotifications();
+      } catch (error) {
+        watchlistStatus.textContent = error.message || 'Could not connect to the alert service.';
+      }
+    }
+
+    function renderWatchlist() {
+      watchlistItems.replaceChildren();
+      if (watchlist.length === 0) {
+        const empty = document.createElement('p');
+        empty.className = 'watchlist-intro';
+        empty.textContent = 'No automatic price alerts yet.';
+        watchlistItems.appendChild(empty);
+        return;
+      }
+      watchlist.forEach(alertItem => {
+        const card = document.createElement('article');
+        card.className = 'watch-card';
+        const title = document.createElement('strong');
+        title.textContent = alertItem.product;
+        const details = document.createElement('p');
+        const current = alertItem.current_price === null || alertItem.current_price === undefined
+          ? 'Waiting for first price check'
+          : `Latest: ${formatRupees(Number(alertItem.current_price))} at ${alertItem.current_source || 'a store'}`;
+        details.textContent = `${current} · Target: ${formatRupees(Number(alertItem.target_price))} · ${alertItem.store}`;
+        const state = document.createElement('p');
+        if (alertItem.status === 'target_reached') {
+          state.className = 'target-met';
+          state.textContent = 'Target reached!';
+        } else if (alertItem.status === 'check_failed') {
+          state.textContent = alertItem.last_error || 'Could not check this listing. The next check is scheduled.';
+        } else if (alertItem.status === 'waiting') {
+          state.textContent = 'First automatic check is queued.';
+        } else {
+          state.textContent = `Monitoring. Checks every ${alertConfigHint.textContent.match(/every (\d+) hours/)?.[1] || 24} hours.`;
+        }
+        card.append(title, details, state);
+        if (alertItem.product_url) {
+          try {
+            const url = new URL(alertItem.product_url);
+            if (url.protocol === 'https:' || url.protocol === 'http:') {
+              const productLink = document.createElement('a');
+              productLink.href = url.href;
+              productLink.target = '_blank';
+              productLink.rel = 'noopener noreferrer';
+              productLink.textContent = 'Open checked listing ↗';
+              card.appendChild(productLink);
+            }
+          } catch { /* Ignore malformed provider links. */ }
+        }
+        const actions = document.createElement('div');
+        actions.className = 'watch-card-actions';
+        const check = document.createElement('button');
+        check.type = 'button';
+        check.textContent = 'Check now';
+        check.disabled = !alertProviderConfigured;
+        check.addEventListener('click', () => queuePriceCheck(alertItem.id));
+        const remove = document.createElement('button');
+        remove.type = 'button';
+        remove.textContent = 'Remove alert';
+        remove.addEventListener('click', () => removePriceAlert(alertItem.id));
+        actions.append(check, remove);
+        card.appendChild(actions);
+        watchlistItems.appendChild(card);
+      });
+    }
+
+    async function queuePriceCheck(id) {
+      watchlistStatus.textContent = 'Queueing a fresh price check…';
+      try {
+        const response = await fetch(`/api/price-alerts/${id}/check`, { method: 'POST' });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.message || 'Could not queue a price check.');
+        watchlistStatus.textContent = 'Price check queued. This can take a few seconds.';
+        window.setTimeout(refreshPriceAlerts, 5000);
+      } catch (error) {
+        watchlistStatus.textContent = error.message;
+      }
+    }
+
+    async function removePriceAlert(id) {
+      try {
+        const response = await fetch(`/api/price-alerts/${id}`, { method: 'DELETE' });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.message || 'Could not remove the alert.');
+        await refreshPriceAlerts();
+      } catch (error) {
+        watchlistStatus.textContent = error.message;
+      }
+    }
+
+    function checkBrowserNotifications() {
+      if (!('Notification' in window) || Notification.permission !== 'granted') return;
+      watchlist.forEach(alertItem => {
+        if (!alertItem.alerted || !alertItem.alerted_at) return;
+        const notificationKey = `shopassist.alert.${alertItem.id}`;
+        let previous;
+        try { previous = localStorage.getItem(notificationKey); } catch { previous = null; }
+        if (previous === alertItem.alerted_at) return;
+        new Notification('ShopAssist price target reached', {
+          body: `${alertItem.product} is ${formatRupees(Number(alertItem.current_price))} at ${alertItem.current_source || alertItem.store}.`
+        });
+        try { localStorage.setItem(notificationKey, alertItem.alerted_at); } catch { /* In-app alert remains available. */ }
+      });
+    }
+
+    function updateSearchLinks(product) {
+      const shoppingParams = new URLSearchParams({ tbm: 'shop', hl: 'en-IN', gl: 'in', q: product });
+      document.getElementById('shopping-search').href = `https://www.google.com/search?${shoppingParams.toString()}`;
+      document.querySelectorAll('[data-store-search]').forEach(link => {
+        const store = stores.find(item => item.name === link.dataset.storeSearch);
+        const query = store?.domain ? `site:${store.domain} ${product}` : product;
+        link.href = `https://www.google.com/search?q=${encodeURIComponent(query)}`;
+        link.setAttribute('aria-label', `Search ${link.dataset.storeSearch} listings for ${product}`);
+      });
+      searchShortcuts.hidden = false;
+    }
+
+    function appendFormattedText(element, text) {
+      const tokenPattern = /\[([^\]]+)\]\((https:\/\/[^)\s]+)\)|\*\*(.+?)\*\*/g;
+      const allowedHosts = new Set(['amazon.in', 'www.amazon.in', 'flipkart.com', 'www.flipkart.com', 'myntra.com', 'www.myntra.com', 'ajio.com', 'www.ajio.com', 'nykaa.com', 'www.nykaa.com', 'support.nykaa.com', 'tatacliq.com', 'www.tatacliq.com', 'meesho.com', 'www.meesho.com']);
+      let cursor = 0;
+      let match;
+
+      while ((match = tokenPattern.exec(text)) !== null) {
+        element.appendChild(document.createTextNode(text.slice(cursor, match.index)));
+        if (match[2]) {
+          try {
+            const url = new URL(match[2]);
+            if (allowedHosts.has(url.hostname)) {
+              const link = document.createElement('a');
+              link.href = url.href;
+              link.target = '_blank';
+              link.rel = 'noopener noreferrer';
+              link.textContent = match[1];
+              element.appendChild(link);
+            } else {
+              element.appendChild(document.createTextNode(match[0]));
+            }
+          } catch {
+            element.appendChild(document.createTextNode(match[0]));
+          }
+        } else {
+          const strong = document.createElement('strong');
+          strong.textContent = match[3];
+          element.appendChild(strong);
+        }
+        cursor = tokenPattern.lastIndex;
+      }
+      element.appendChild(document.createTextNode(text.slice(cursor)));
+    }
+
+    function addMessage(text, role) {
+      const row = document.createElement('div');
+      row.className = `message-row ${role === 'user' ? 'user-row' : ''}`;
+      if (role !== 'user') {
+        const avatar = document.createElement('div');
+        avatar.className = 'avatar';
+        avatar.setAttribute('aria-hidden', 'true');
+        avatar.textContent = 'SA';
+        row.appendChild(avatar);
+      }
+      const bubble = document.createElement('div');
+      bubble.className = 'bubble';
+      if (role === 'user') bubble.textContent = text;
+      else appendFormattedText(bubble, text);
+      row.appendChild(bubble);
+      chat.appendChild(row);
+      chat.scrollTop = chat.scrollHeight;
+      return row;
+    }
+
+    function setSending(value) {
+      sending = value;
+      sendButton.disabled = value;
+      input.disabled = value;
+      sendButton.querySelector('span').textContent = value ? 'Sending' : 'Send';
+    }
+
+    async function sendMessage(text = input.value) {
+      const message = text.trim();
+      if (!message || sending) return;
+
+      addMessage(message, 'user');
+      input.value = '';
+      setSending(true);
+      const typing = addMessage('', 'assistant');
+      typing.querySelector('.bubble').innerHTML = '<span class="typing" aria-label="ShopAssist is typing"><i></i><i></i><i></i></span>';
+
+      try {
+        const response = await fetch('/chat', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ message, history })
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.reply || `The server returned an error (${response.status}).`);
+        if (typeof data.reply !== 'string' || !data.reply.trim()) throw new Error('ShopAssist returned an empty response. Please try again.');
+
+        const replyBubble = typing.querySelector('.bubble');
+        replyBubble.replaceChildren();
+        appendFormattedText(replyBubble, data.reply);
+        history.push({ role: 'user', content: message }, { role: 'assistant', content: data.reply });
+        if (history.length > 12) history.splice(0, history.length - 12);
+      } catch (error) {
+        const errorBubble = typing.querySelector('.bubble');
+        errorBubble.replaceChildren();
+        appendFormattedText(errorBubble, error.message || 'Could not reach ShopAssist. Check the server and try again.');
+        errorBubble.style.background = '#fff2f0';
+        errorBubble.style.color = '#9f3028';
+      } finally {
+        setSending(false);
+        input.focus();
+      }
+    }
+
+    form.addEventListener('submit', event => {
+      event.preventDefault();
+      sendMessage();
+    });
+    document.querySelectorAll('.suggestion').forEach(button => {
+      button.addEventListener('click', () => sendMessage(button.dataset.message));
+    });
+
+    chatTab.addEventListener('click', () => setView('chat'));
+    compareTab.addEventListener('click', () => setView('compare'));
+    document.getElementById('add-price-row').addEventListener('click', () => addPriceRow());
+    productSearchForm.addEventListener('submit', event => {
+      event.preventDefault();
+      const product = productSearchInput.value.trim();
+      if (product) updateSearchLinks(product);
+    });
+    document.getElementById('watch-add-form').addEventListener('submit', event => {
+      event.preventDefault();
+      const product = productSearchInput.value.trim();
+      const target = Number(watchTargetInput.value);
+      if (!product) {
+        watchlistStatus.textContent = 'Enter a product name in the search box first.';
+        return;
+      }
+      if (!Number.isFinite(target) || target <= 0) {
+        watchlistStatus.textContent = 'Enter a target price greater than zero.';
+        return;
+      }
+      watchlistStatus.textContent = 'Creating automatic price alert…';
+      fetch('/api/price-alerts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          product,
+          target_price: target,
+          store: watchStoreSelect.value,
+          current_price: currentBestQuote?.total ?? null,
+          current_source: currentBestQuote?.store ?? null
+        })
+      }).then(async response => {
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.message || 'Could not create the price alert.');
+        watchTargetInput.value = '';
+        watchlistStatus.textContent = 'Alert created. The first automatic check is queued.';
+        await refreshPriceAlerts();
+      }).catch(error => {
+        watchlistStatus.textContent = error.message || 'Could not create the price alert.';
+      });
+    });
+    document.getElementById('enable-browser-alerts').addEventListener('click', async () => {
+      if (!('Notification' in window)) {
+        notificationStatus.textContent = 'This browser does not support desktop notifications.';
+        return;
+      }
+      const permission = await Notification.requestPermission();
+      notificationStatus.textContent = permission === 'granted'
+        ? 'Browser notifications are enabled.'
+        : 'Notifications were not enabled. Price alerts will still appear here.';
+      if (permission === 'granted') checkBrowserNotifications();
+    });
+    addPriceRow('Amazon India');
+    addPriceRow('Flipkart');
+    addPriceRow('Myntra');
+    refreshPriceAlerts();
+    window.setInterval(refreshPriceAlerts, 60000);
+  </script>
+</body>
+</html>
