@@ -937,20 +937,24 @@ def api_health():
     is_volume = (
         DATABASE_PATH.parent != BASE_DIR
         or os.getenv("RAILWAY_VOLUME_MOUNT_PATH") is not None
+        or os.getenv("RENDER_DISK_PATH") is not None
         or os.getenv("DATABASE_DIR") is not None
         or str(DATABASE_PATH).startswith("/data")
     )
 
+    hosting_platform = "render" if os.getenv("RENDER") == "true" else ("railway" if os.getenv("RAILWAY_ENVIRONMENT") else "standalone")
+
     return jsonify({
         "status": "healthy",
         "service": "ShopAssist AI",
+        "platform": hosting_platform,
         "gemini_configured": client is not None,
         "gemini_model": MODEL,
         "searchapi_configured": bool(SEARCHAPI_API_KEY),
         "serpapi_configured": bool(SEARCHAPI_API_KEY),  # For backward-compatibility with older Android clients
         "provider": "searchapi",
         "database_connected": db_connected,
-        "database_path": str(DATABASE_PATH),
+        "database_path": str(DATABASE_PATH.name),
         "database_persistent_volume": is_volume,
         "active_alerts_count": active_alerts,
         "check_interval_hours": PRICE_CHECK_INTERVAL_HOURS,
