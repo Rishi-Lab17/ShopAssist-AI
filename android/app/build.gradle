@@ -47,13 +47,13 @@ android {
         debug {
             applicationIdSuffix ''
             debuggable true
-            buildConfigField "String", "DEFAULT_SERVER_URL", "\"http://10.0.2.2:5000\""
+            buildConfigField "String", "DEFAULT_SERVER_URL", "\"https://shopassist-ai-f6hl.onrender.com\""
         }
         release {
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
             signingConfig signingConfigs.release
-            buildConfigField "String", "DEFAULT_SERVER_URL", "\"http://10.0.2.2:5000\""
+            buildConfigField "String", "DEFAULT_SERVER_URL", "\"https://shopassist-ai-f6hl.onrender.com\""
         }
     }
 }
