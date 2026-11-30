@@ -184,59 +184,80 @@ def utc_now():
     return datetime.now(timezone.utc).replace(microsecond=0)
 
 
+_db_lock = threading.RLock()
+
+
 @contextmanager
-def open_alert_db():
-    connection = sqlite3.connect(DATABASE_PATH, timeout=10)
-    connection.row_factory = sqlite3.Row
-    connection.execute("PRAGMA journal_mode=WAL;")
-    connection.execute("PRAGMA busy_timeout=5000;")
-    try:
-        yield connection
-        connection.commit()
-    except Exception:
-        connection.rollback()
-        raise
-    finally:
-        connection.close()
+def open_alert_db(timeout: float = 30.0):
+    """Context manager for SQLite connections with thread serialization, busy timeout, and clean closure."""
+    with _db_lock:
+        connection = sqlite3.connect(
+            DATABASE_PATH,
+            timeout=timeout,
+            check_same_thread=False,
+        )
+        connection.row_factory = sqlite3.Row
+        connection.execute(f"PRAGMA busy_timeout = {int(timeout * 1000)};")
+        try:
+            yield connection
+            connection.commit()
+        except Exception:
+            try:
+                connection.rollback()
+            except Exception:
+                pass
+            raise
+        finally:
+            connection.close()
 
 
 def initialize_alert_db():
-    with open_alert_db() as connection:
-        connection.execute(
-            """CREATE TABLE IF NOT EXISTS price_alerts (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                product TEXT NOT NULL,
-                target_price REAL NOT NULL,
-                store TEXT NOT NULL,
-                current_price REAL,
-                current_source TEXT,
-                current_title TEXT,
-                product_url TEXT,
-                status TEXT NOT NULL DEFAULT 'waiting',
-                last_checked TEXT,
-                next_check TEXT NOT NULL,
-                alerted INTEGER NOT NULL DEFAULT 0,
-                alerted_at TEXT,
-                last_error TEXT,
-                created_at TEXT NOT NULL
-            )"""
-        )
-        connection.execute(
-            """CREATE UNIQUE INDEX IF NOT EXISTS idx_price_alerts_product_store
-               ON price_alerts(LOWER(product), store);"""
-        )
+    with _db_lock:
+        DATABASE_PATH.parent.mkdir(parents=True, exist_ok=True)
+        connection = sqlite3.connect(DATABASE_PATH, timeout=30.0)
+        connection.row_factory = sqlite3.Row
         try:
-            connection.execute("ALTER TABLE price_alerts ADD COLUMN email TEXT;")
-        except sqlite3.OperationalError:
-            pass
-        try:
-            connection.execute("ALTER TABLE price_alerts ADD COLUMN failure_count INTEGER NOT NULL DEFAULT 0;")
-        except sqlite3.OperationalError:
-            pass
-        # Reset any alerts that were left in 'checking' status before an abrupt restart
-        connection.execute(
-            "UPDATE price_alerts SET status = 'waiting' WHERE status = 'checking'"
-        )
+            connection.execute("PRAGMA journal_mode = WAL;")
+            connection.execute("PRAGMA synchronous = NORMAL;")
+            connection.execute("PRAGMA busy_timeout = 15000;")
+            connection.execute(
+                """CREATE TABLE IF NOT EXISTS price_alerts (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    product TEXT NOT NULL,
+                    target_price REAL NOT NULL,
+                    store TEXT NOT NULL,
+                    current_price REAL,
+                    current_source TEXT,
+                    current_title TEXT,
+                    product_url TEXT,
+                    status TEXT NOT NULL DEFAULT 'waiting',
+                    last_checked TEXT,
+                    next_check TEXT NOT NULL,
+                    alerted INTEGER NOT NULL DEFAULT 0,
+                    alerted_at TEXT,
+                    last_error TEXT,
+                    created_at TEXT NOT NULL
+                )"""
+            )
+            connection.execute(
+                """CREATE UNIQUE INDEX IF NOT EXISTS idx_price_alerts_product_store
+                   ON price_alerts(LOWER(product), store);"""
+            )
+            try:
+                connection.execute("ALTER TABLE price_alerts ADD COLUMN email TEXT;")
+            except sqlite3.OperationalError:
+                pass
+            try:
+                connection.execute("ALTER TABLE price_alerts ADD COLUMN failure_count INTEGER NOT NULL DEFAULT 0;")
+            except sqlite3.OperationalError:
+                pass
+            # Reset any alerts that were left in 'checking' status before an abrupt restart
+            connection.execute(
+                "UPDATE price_alerts SET status = 'waiting' WHERE status = 'checking'"
+            )
+            connection.commit()
+        finally:
+            connection.close()
 
 
 def serialize_alert(row):
@@ -543,15 +564,29 @@ def price_monitor_worker():
                     check_price_alert(alert_id)
                 except Exception as exc:
                     app.logger.warning("Error processing alert %s: %s", alert_id, exc)
-                time.sleep(2)  # Rate limiting spacing between outbound checks
+                time.sleep(5)  # Generous rate limiting spacing between outbound checks
         except Exception as exc:
             app.logger.error("Price monitor worker loop encountered error: %s", exc)
-        time.sleep(30)
+        time.sleep(60)
 
 
 _monitor_lock = threading.Lock()
 _monitor_started = False
 _scheduler_lock_fd = None
+
+
+def is_price_monitor_enabled() -> bool:
+    """Determine whether background price monitor should run.
+    On Render Free (or when DISABLE_PRICE_MONITOR is true), automatic background monitoring
+    is disabled to prevent SQLite contention and sleep-state errors. Manual on-demand checks
+    via POST /api/price-alerts/<id>/check remain fully functional.
+    """
+    if os.getenv("DISABLE_PRICE_MONITOR", "").lower() in ("true", "1", "yes"):
+        return False
+    if os.getenv("RENDER", "").lower() in ("true", "1", "yes"):
+        # Default to disabled on Render Free unless explicitly enabled by user
+        return os.getenv("ENABLE_RENDER_PRICE_MONITOR", "").lower() in ("true", "1", "yes")
+    return True
 
 
 def acquire_scheduler_lock() -> bool:
@@ -573,6 +608,9 @@ def acquire_scheduler_lock() -> bool:
 
 def start_price_monitor():
     global _monitor_started
+    if not is_price_monitor_enabled():
+        app.logger.info("Automatic background price-drop monitor is disabled on Render Free (manual on-demand checks via API remain active).")
+        return
     if not SEARCHAPI_API_KEY:
         app.logger.info("Automatic price alerts are disabled; SEARCHAPI_API_KEY is not configured")
         return
@@ -594,12 +632,12 @@ def start_price_monitor():
         app.logger.info("Automatic price alert monitor started (check interval: %sh)", PRICE_CHECK_INTERVAL_HOURS)
 
 
-# Automatically launch monitor under WSGI/Gunicorn if enabled
-if os.getenv("DISABLE_PRICE_MONITOR") != "true":
-    start_price_monitor()
-
-
+# Initialize SQLite tables and schema FIRST
 initialize_alert_db()
+
+# Launch price monitor only if enabled for the environment
+if is_price_monitor_enabled():
+    start_price_monitor()
 
 
 def error_response(message: str, status: int):
@@ -956,6 +994,8 @@ def api_health():
         "database_connected": db_connected,
         "database_path": str(DATABASE_PATH.name),
         "database_persistent_volume": is_volume,
+        "price_monitor_enabled": is_price_monitor_enabled(),
+        "price_monitor_running": _monitor_started,
         "active_alerts_count": active_alerts,
         "check_interval_hours": PRICE_CHECK_INTERVAL_HOURS,
         "max_price_alerts": MAX_PRICE_ALERTS,
@@ -1116,7 +1156,8 @@ def chat():
 
 
 if __name__ == "__main__":
-    start_price_monitor()
+    if is_price_monitor_enabled():
+        start_price_monitor()
     host = os.getenv("SHOPASSIST_HOST", "0.0.0.0")
     port = int(os.getenv("PORT", "5000"))
     print(f" * ShopAssist AI backend listening on http://{host}:{port}")

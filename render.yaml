@@ -13,6 +13,8 @@ services:
         value: gemini-2.5-flash
       - key: PRICE_CHECK_INTERVAL_HOURS
         value: "24"
+      - key: DISABLE_PRICE_MONITOR
+        value: "true"
       - key: GEMINI_API_KEY
         sync: false
       - key: SEARCHAPI_API_KEY

@@ -16,8 +16,10 @@ import java.net.URLEncoder
 
 object ShopAssistApiClient {
 
-    private const val CONNECT_TIMEOUT_MS = 6000
-    private const val READ_TIMEOUT_MS = 25000
+    // Accommodate Render Free tier initial container spin-up (30-50s cold start)
+    private const val CONNECT_TIMEOUT_MS = 45000
+    private const val READ_TIMEOUT_MS = 45000
+    private const val HEALTH_READ_TIMEOUT_MS = 45000
 
     private fun normalizeBaseUrl(baseUrl: String): String {
         return baseUrl.trim().removeSuffix("/")
@@ -29,7 +31,7 @@ object ShopAssistApiClient {
             val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 connectTimeout = CONNECT_TIMEOUT_MS
-                readTimeout = 8000
+                readTimeout = HEALTH_READ_TIMEOUT_MS
                 setRequestProperty("Accept", "application/json")
             }
 
