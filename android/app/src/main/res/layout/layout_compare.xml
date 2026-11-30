@@ -90,6 +90,83 @@
                 android:text="Amazon" />
 
             <com.google.android.material.chip.Chip
+                android:id="@+id/chipStoreFlipkart"
+                style="@style/Widget.Material3.Chip.Filter"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Flipkart" />
+
+            <com.google.android.material.chip.Chip
+                android:id="@+id/chipStoreCroma"
+                style="@style/Widget.Material3.Chip.Filter"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Croma" />
+
+            <com.google.android.material.chip.Chip
+                android:id="@+id/chipStoreReliance"
+                style="@style/Widget.Material3.Chip.Filter"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Reliance Digital" />
+
+            <com.google.android.material.chip.Chip
+                android:id="@+id/chipStoreVijaySales"
+                style="@style/Widget.Material3.Chip.Filter"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Vijay Sales" />
+
+            <com.google.android.material.chip.Chip
+                android:id="@+id/chipStoreTataCliq"
+                style="@style/Widget.Material3.Chip.Filter"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Tata CLiQ" />
+
+            <com.google.android.material.chip.Chip
+                android:id="@+id/chipStoreMyntra"
+                style="@style/Widget.Material3.Chip.Filter"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Myntra" />
+
+            <com.google.android.material.chip.Chip
+                android:id="@+id/chipStoreAjio"
+                style="@style/Widget.Material3.Chip.Filter"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="AJIO" />
+
+            <com.google.android.material.chip.Chip
+                android:id="@+id/chipStoreNykaa"
+                style="@style/Widget.Material3.Chip.Filter"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Nykaa" />
+
+            <com.google.android.material.chip.Chip
+                android:id="@+id/chipStoreMeesho"
+                style="@style/Widget.Material3.Chip.Filter"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Meesho" />
+
+            <com.google.android.material.chip.Chip
+                android:id="@+id/chipStoreJioMart"
+                style="@style/Widget.Material3.Chip.Filter"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="JioMart" />
+
+            <com.google.android.material.chip.Chip
+                android:id="@+id/chipStoreSnapdeal"
+                style="@style/Widget.Material3.Chip.Filter"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Snapdeal" />
+
+            <com.google.android.material.chip.Chip
                 android:id="@+id/chipStoreWalmart"
                 style="@style/Widget.Material3.Chip.Filter"
                 android:layout_width="wrap_content"
@@ -102,20 +179,6 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="Best Buy" />
-
-            <com.google.android.material.chip.Chip
-                android:id="@+id/chipStoreTarget"
-                style="@style/Widget.Material3.Chip.Filter"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="Target" />
-
-            <com.google.android.material.chip.Chip
-                android:id="@+id/chipStoreEbay"
-                style="@style/Widget.Material3.Chip.Filter"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="eBay" />
         </com.google.android.material.chip.ChipGroup>
     </HorizontalScrollView>
 

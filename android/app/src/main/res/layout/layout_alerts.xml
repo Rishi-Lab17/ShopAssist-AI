@@ -45,7 +45,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="2dp"
-                    android:text="Auto-checked every 24h by backend"
+                    android:text="Manual on-demand checks available (Render Free)"
                     android:textColor="@color/muted_text"
                     android:textSize="12sp" />
             </LinearLayout>

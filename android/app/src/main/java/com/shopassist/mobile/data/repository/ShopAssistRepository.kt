@@ -77,7 +77,7 @@ class ShopAssistRepository(context: Context) {
         return ShopAssistApiClient.createPriceAlert(serverUrl, product, targetPrice, store, productUrl, email ?: savedEmail)
     }
 
-    suspend fun checkPriceAlert(alertId: Int): Result<String> {
+    suspend fun checkPriceAlert(alertId: Int): Result<Pair<String, PriceAlertItem?>> {
         return ShopAssistApiClient.checkPriceAlert(serverUrl, alertId)
     }
 

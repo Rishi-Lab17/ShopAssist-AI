@@ -129,8 +129,9 @@ class MainActivity : AppCompatActivity() {
         private const val SCREEN_ALERTS = 3
 
         private val STORE_OPTIONS = arrayOf(
-            "Any store", "Amazon", "Walmart", "Best Buy", "Target", "eBay",
-            "Amazon India", "Flipkart", "Myntra", "Meesho", "AJIO", "Nykaa", "Tata CLiQ"
+            "Any store", "All Stores", "Amazon India", "Flipkart", "Croma",
+            "Reliance Digital", "Vijay Sales", "Tata CLiQ", "Myntra", "AJIO",
+            "Nykaa", "Meesho", "JioMart", "Snapdeal", "Walmart", "Best Buy", "Target", "eBay"
         )
     }
 
@@ -159,6 +160,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun setupEdgeToEdgeInsets() {
+        // Enforce dark status bar and navigation bar icons for legibility against white/light bars
+        androidx.core.view.WindowCompat.getInsetsController(window, window.decorView).apply {
+            isAppearanceLightStatusBars = true
+            isAppearanceLightNavigationBars = true
+        }
+
         val rootLayout = findViewById<View>(R.id.root_layout)
         ViewCompat.setOnApplyWindowInsetsListener(rootLayout) { _, insets ->
             val statusBarInsets = insets.getInsets(
@@ -473,11 +480,20 @@ class MainActivity : AppCompatActivity() {
 
         cgStoreFilter.setOnCheckedStateChangeListener { _, checkedIds ->
             selectedStore = when {
-                checkedIds.contains(R.id.chipStoreAmazon) -> "Amazon"
+                checkedIds.contains(R.id.chipStoreAmazon) -> "Amazon India"
+                checkedIds.contains(R.id.chipStoreFlipkart) -> "Flipkart"
+                checkedIds.contains(R.id.chipStoreCroma) -> "Croma"
+                checkedIds.contains(R.id.chipStoreReliance) -> "Reliance Digital"
+                checkedIds.contains(R.id.chipStoreVijaySales) -> "Vijay Sales"
+                checkedIds.contains(R.id.chipStoreTataCliq) -> "Tata CLiQ"
+                checkedIds.contains(R.id.chipStoreMyntra) -> "Myntra"
+                checkedIds.contains(R.id.chipStoreAjio) -> "AJIO"
+                checkedIds.contains(R.id.chipStoreNykaa) -> "Nykaa"
+                checkedIds.contains(R.id.chipStoreMeesho) -> "Meesho"
+                checkedIds.contains(R.id.chipStoreJioMart) -> "JioMart"
+                checkedIds.contains(R.id.chipStoreSnapdeal) -> "Snapdeal"
                 checkedIds.contains(R.id.chipStoreWalmart) -> "Walmart"
                 checkedIds.contains(R.id.chipStoreBestBuy) -> "Best Buy"
-                checkedIds.contains(R.id.chipStoreTarget) -> "Target"
-                checkedIds.contains(R.id.chipStoreEbay) -> "eBay"
                 else -> "All Stores"
             }
             if (etCompareQuery.text.isNotBlank()) {
@@ -634,8 +650,11 @@ class MainActivity : AppCompatActivity() {
         lifecycleScope.launch {
             try {
                 val result = repository.checkPriceAlert(alert.id)
-                result.onSuccess { msg ->
+                result.onSuccess { (msg, updatedAlert) ->
                     Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
+                    if (updatedAlert != null) {
+                        alertsAdapter.updateAlert(updatedAlert)
+                    }
                     loadPriceAlerts(silent = true)
                 }.onFailure { error ->
                     Toast.makeText(this@MainActivity, "Price check notice: ${error.message}", Toast.LENGTH_LONG).show()
@@ -761,14 +780,18 @@ class MainActivity : AppCompatActivity() {
         dialogView.findViewById<TextView>(R.id.tvDetailsTitle).text = "Alert #${alert.id} Details"
         dialogView.findViewById<TextView>(R.id.tvDetailsProduct).text = "Product: ${alert.product}"
         dialogView.findViewById<TextView>(R.id.tvDetailsStore).text = "Store: ${alert.store}"
-        dialogView.findViewById<TextView>(R.id.tvDetailsTargetPrice).text = String.format("Target Price: $%.2f", alert.targetPrice)
-        dialogView.findViewById<TextView>(R.id.tvDetailsCurrentPrice).text = if (alert.currentPrice != null) String.format("Current Price: $%.2f", alert.currentPrice) else "Current Price: Pending check"
+        dialogView.findViewById<TextView>(R.id.tvDetailsTargetPrice).text = "Target Price: ${AlertsAdapter.formatCurrency(alert.targetPrice)}"
+        dialogView.findViewById<TextView>(R.id.tvDetailsCurrentPrice).text = if (alert.currentPrice != null && alert.currentPrice > 0.0) {
+            "Current Price: ${AlertsAdapter.formatCurrency(alert.currentPrice)}"
+        } else {
+            "Current Price: Pending check"
+        }
         dialogView.findViewById<TextView>(R.id.tvDetailsStatus).text = "Status: ${alert.status}"
         dialogView.findViewById<TextView>(R.id.tvDetailsEmail).text = "Notification Email: ${alert.email ?: "None set"}"
         dialogView.findViewById<TextView>(R.id.tvDetailsUrl).text = "Product Link: ${alert.productUrl ?: "None set"}"
-        dialogView.findViewById<TextView>(R.id.tvDetailsLastChecked).text = "Last Checked: ${alert.lastChecked ?: "Never"}"
-        dialogView.findViewById<TextView>(R.id.tvDetailsNextCheck).text = "Next Check: ${alert.nextCheck ?: "Every 24h"}"
-        dialogView.findViewById<TextView>(R.id.tvDetailsCreatedAt).text = "Created: ${alert.createdAt ?: "Recently"}"
+        dialogView.findViewById<TextView>(R.id.tvDetailsLastChecked).text = "Last Checked: ${AlertsAdapter.formatDisplayTimestamp(alert.lastChecked)}"
+        dialogView.findViewById<TextView>(R.id.tvDetailsNextCheck).text = "Next Check: ${AlertsAdapter.formatDisplayTimestamp(alert.nextCheck)}"
+        dialogView.findViewById<TextView>(R.id.tvDetailsCreatedAt).text = "Created: ${AlertsAdapter.formatDisplayTimestamp(alert.createdAt)}"
 
         AlertDialog.Builder(this)
             .setView(dialogView)

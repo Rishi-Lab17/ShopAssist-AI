@@ -22,7 +22,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
-            android:text="Set a target price and we'll automatically track it every 24 hours."
+            android:text="Set a target price and check live store prices anytime."
             android:textColor="@color/muted_text"
             android:textSize="13sp" />
 
@@ -50,8 +50,8 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="12dp"
-            android:hint="Target Price ($) *"
-            app:prefixText="$">
+            android:hint="Target Price (₹) *"
+            app:prefixText="₹">
 
             <com.google.android.material.textfield.TextInputEditText
                 android:id="@+id/etAlertPrice"

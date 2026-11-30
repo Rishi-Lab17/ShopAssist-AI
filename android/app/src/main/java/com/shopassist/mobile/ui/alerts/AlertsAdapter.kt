@@ -10,6 +10,7 @@ import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.button.MaterialButton
 import com.shopassist.mobile.R
 import com.shopassist.mobile.data.models.PriceAlertItem
+import java.util.Locale
 
 class AlertsAdapter(
     private var alerts: List<PriceAlertItem> = emptyList(),
@@ -17,6 +18,23 @@ class AlertsAdapter(
     private val onDeleteClick: (PriceAlertItem) -> Unit,
     private val onItemClick: (PriceAlertItem) -> Unit
 ) : RecyclerView.Adapter<AlertsAdapter.AlertViewHolder>() {
+
+    companion object {
+        fun formatCurrency(amount: Double): String {
+            return String.format(Locale("en", "IN"), "₹%,.2f", amount)
+        }
+
+        fun formatDisplayTimestamp(isoString: String?): String {
+            if (isoString.isNullOrBlank() || isoString.equals("null", ignoreCase = true)) {
+                return "Not checked yet"
+            }
+            return try {
+                isoString.replace("T", " ").substringBefore(".")
+            } catch (_: Exception) {
+                isoString
+            }
+        }
+    }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): AlertViewHolder {
         val view = LayoutInflater.from(parent.context).inflate(R.layout.item_price_alert, parent, false)
@@ -28,15 +46,15 @@ class AlertsAdapter(
         holder.tvAlertId.text = "#${alert.id}"
         holder.tvAlertProduct.text = alert.product
         holder.tvAlertStore.text = alert.store
-        holder.tvTargetPrice.text = String.format("$%.2f", alert.targetPrice)
+        holder.tvTargetPrice.text = formatCurrency(alert.targetPrice)
 
-        if (alert.currentPrice != null) {
-            holder.tvCurrentPrice.text = String.format("$%.2f", alert.currentPrice)
+        if (alert.currentPrice != null && alert.currentPrice > 0.0) {
+            holder.tvCurrentPrice.text = formatCurrency(alert.currentPrice)
         } else {
             holder.tvCurrentPrice.text = "Pending check"
         }
 
-        if (!alert.productUrl.isNullOrBlank()) {
+        if (!alert.productUrl.isNullOrBlank() && !alert.productUrl.equals("null", ignoreCase = true)) {
             holder.tvAlertUrl.visibility = View.VISIBLE
             holder.tvAlertUrl.text = alert.productUrl
         } else {
@@ -51,7 +69,7 @@ class AlertsAdapter(
                 holder.tvStatus.setTextColor(Color.parseColor("#28B77A"))
             }
             statusKey == "check_failed" -> {
-                holder.tvStatus.text = "CHECK FAILED"
+                holder.tvStatus.text = "CHECK NOTICE"
                 holder.tvStatus.setBackgroundColor(Color.parseColor("#FFF3E0"))
                 holder.tvStatus.setTextColor(Color.parseColor("#E65100"))
             }
@@ -67,17 +85,17 @@ class AlertsAdapter(
             }
         }
 
-        if (!alert.lastError.isNullOrBlank() && statusKey == "check_failed") {
+        if (!alert.lastError.isNullOrBlank() && !alert.lastError.equals("null", ignoreCase = true) && statusKey == "check_failed") {
             holder.tvAlertError.visibility = View.VISIBLE
             holder.tvAlertError.text = "Notice: ${alert.lastError}"
         } else {
             holder.tvAlertError.visibility = View.GONE
         }
 
-        if (!alert.lastChecked.isNullOrBlank()) {
-            holder.tvLastChecked.text = "Checked: ${alert.lastChecked}"
+        if (!alert.lastChecked.isNullOrBlank() && !alert.lastChecked.equals("null", ignoreCase = true)) {
+            holder.tvLastChecked.text = "Checked: ${formatDisplayTimestamp(alert.lastChecked)}"
         } else {
-            holder.tvLastChecked.text = "Checked: Never"
+            holder.tvLastChecked.text = "Checked: Not checked yet"
         }
 
         holder.btnCheckNow.setOnClickListener {
@@ -98,6 +116,18 @@ class AlertsAdapter(
     fun submitList(newAlerts: List<PriceAlertItem>) {
         alerts = newAlerts
         notifyDataSetChanged()
+    }
+
+    fun updateAlert(updated: PriceAlertItem) {
+        val list = alerts.toMutableList()
+        val index = list.indexOfFirst { it.id == updated.id }
+        if (index != -1) {
+            list[index] = updated
+            alerts = list
+            notifyItemChanged(index)
+        } else {
+            submitList(listOf(updated) + alerts)
+        }
     }
 
     class AlertViewHolder(itemView: View) : RecyclerView.ViewHolder(itemView) {
