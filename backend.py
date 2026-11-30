@@ -315,6 +315,23 @@ ACCESSORY_KEYWORDS = {
 }
 
 
+def sanitize_search_query(q: str) -> str:
+    """Sanitize product query: remove hyphen negation and expand well-known product names with brand for accurate shopping matching."""
+    cleaned = q.replace("-", " ").strip()
+    q_lower = cleaned.lower()
+    if q_lower.startswith("iphone") and "apple" not in q_lower:
+        return "Apple " + cleaned
+    if q_lower.startswith("galaxy") and "samsung" not in q_lower:
+        return "Samsung " + cleaned
+    if q_lower.startswith("pixel") and "google" not in q_lower:
+        return "Google " + cleaned
+    if q_lower.startswith("macbook") and "apple" not in q_lower:
+        return "Apple " + cleaned
+    if q_lower.startswith("ipad") and "apple" not in q_lower:
+        return "Apple " + cleaned
+    return cleaned
+
+
 def is_suspicious_offer(query: str, title: str, price: float, target_price: float = None) -> bool:
     """Validate offer matches the queried product and is not an accessory, wrong model, or suspicious outlier."""
     q_lower = query.lower()
@@ -395,7 +412,7 @@ def fetch_shopping_price(product, store, target_price=None):
             "https://www.searchapi.io/api/v1/search",
             params={
                 "engine": "google_shopping",
-                "q": product.replace("-", " "),
+                "q": sanitize_search_query(product),
                 "gl": "in",
                 "hl": "en",
                 "api_key": SEARCHAPI_API_KEY,
@@ -880,7 +897,7 @@ def search_products():
             "https://www.searchapi.io/api/v1/search",
             params={
                 "engine": "google_shopping",
-                "q": query.replace("-", " "),
+                "q": sanitize_search_query(query),
                 "gl": "in",
                 "hl": "en",
                 "api_key": SEARCHAPI_API_KEY,
@@ -1092,7 +1109,7 @@ def fetch_shopping_context(query: str) -> str:
                 "https://www.searchapi.io/api/v1/search",
                 params={
                     "engine": "google_shopping",
-                    "q": search_q.replace("-", " "),
+                    "q": sanitize_search_query(search_q),
                     "gl": "in",
                     "hl": "en",
                     "api_key": SEARCHAPI_API_KEY,
