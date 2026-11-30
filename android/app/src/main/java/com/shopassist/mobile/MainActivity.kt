@@ -799,6 +799,7 @@ class MainActivity : AppCompatActivity() {
     private fun showServerConfigDialog() {
         val dialogView = LayoutInflater.from(this).inflate(R.layout.dialog_server_config, null)
         val etUrl = dialogView.findViewById<TextInputEditText>(R.id.et_server_url)
+        val btnPresetCloud = dialogView.findViewById<Button>(R.id.btn_preset_cloud)
         val btnPresetLan = dialogView.findViewById<Button>(R.id.btn_preset_lan)
         val btnPresetEmulator = dialogView.findViewById<Button>(R.id.btn_preset_emulator)
         val btnPresetLocalhost = dialogView.findViewById<Button>(R.id.btn_preset_localhost)
@@ -808,6 +809,9 @@ class MainActivity : AppCompatActivity() {
 
         etUrl.setText(repository.serverUrl)
 
+        btnPresetCloud?.setOnClickListener {
+            etUrl.setText(ShopAssistRepository.DEFAULT_PRODUCTION_URL)
+        }
         btnPresetLan.setOnClickListener {
             etUrl.setText(ShopAssistRepository.DEFAULT_LAN_URL)
         }

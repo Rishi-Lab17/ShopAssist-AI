@@ -16,24 +16,24 @@ class ShopAssistRepository(context: Context) {
 
     /**
      * Environment-aware Server URL.
-     * Automatically resolves to host machine LAN IP on physical phones
-     * and 10.0.2.2 on Android emulators. Users can override via Settings.
+     * Defaults to the live production Render cloud backend (https://shopassist-ai-f6hl.onrender.com).
+     * Migrates legacy local IP/emulator endpoints automatically to the live cloud backend.
+     * Users can override via Settings.
      */
     var serverUrl: String
         get() {
             val saved = prefs.getString(KEY_SERVER_URL, null)
             if (!saved.isNullOrBlank()) {
-                // Self-healing migration: if app is running on a physical device but was configured
-                // with the emulator-only 10.0.2.2 address, migrate cleanly to the active LAN server.
-                if (!isEmulator() && saved.contains("10.0.2.2")) {
-                    val migrated = DEFAULT_LAN_URL
+                // Self-healing migration: migrate legacy local development addresses to the live cloud backend
+                if (saved.contains("10.0.2.2") || saved.contains("192.168.31.5") || saved.contains("127.0.0.1")) {
+                    val migrated = DEFAULT_PRODUCTION_URL
                     prefs.edit().putString(KEY_SERVER_URL, migrated).apply()
                     return migrated
                 }
                 return saved
             }
 
-            val defaultUrl = if (isEmulator()) DEFAULT_EMULATOR_URL else DEFAULT_LAN_URL
+            val defaultUrl = DEFAULT_PRODUCTION_URL
             prefs.edit().putString(KEY_SERVER_URL, defaultUrl).apply()
             return defaultUrl
         }
@@ -90,6 +90,7 @@ class ShopAssistRepository(context: Context) {
         private const val KEY_SERVER_URL = "key_server_url"
         private const val KEY_SAVED_EMAIL = "key_saved_email"
 
+        const val DEFAULT_PRODUCTION_URL = "https://shopassist-ai-f6hl.onrender.com"
         const val DEFAULT_EMULATOR_URL = "http://10.0.2.2:5000"
         const val DEFAULT_LAN_URL = "http://192.168.31.5:5000"
         const val DEFAULT_LOCALHOST_URL = "http://127.0.0.1:5000"

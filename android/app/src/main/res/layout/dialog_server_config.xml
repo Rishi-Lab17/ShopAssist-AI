@@ -59,13 +59,26 @@
         android:orientation="horizontal">
 
         <Button
+            android:id="@+id/btn_preset_cloud"
+            style="?attr/materialButtonOutlinedStyle"
+            android:layout_width="0dp"
+            android:layout_height="36dp"
+            android:layout_weight="1"
+            android:text="Render Cloud"
+            android:textSize="10sp"
+            android:textAllCaps="false"
+            android:padding="0dp"
+            android:textColor="@color/primary_blue" />
+
+        <Button
             android:id="@+id/btn_preset_lan"
             style="?attr/materialButtonOutlinedStyle"
             android:layout_width="0dp"
             android:layout_height="36dp"
             android:layout_weight="1"
-            android:text="PC Wi-Fi (LAN)"
-            android:textSize="11sp"
+            android:layout_marginStart="4dp"
+            android:text="PC Wi-Fi"
+            android:textSize="10sp"
             android:textAllCaps="false"
             android:padding="0dp"
             android:textColor="@color/primary_blue" />
@@ -76,9 +89,9 @@
             android:layout_width="0dp"
             android:layout_height="36dp"
             android:layout_weight="1"
-            android:layout_marginStart="6dp"
+            android:layout_marginStart="4dp"
             android:text="Emulator"
-            android:textSize="11sp"
+            android:textSize="10sp"
             android:textAllCaps="false"
             android:padding="0dp"
             android:textColor="@color/primary_blue" />
@@ -89,9 +102,9 @@
             android:layout_width="0dp"
             android:layout_height="36dp"
             android:layout_weight="1"
-            android:layout_marginStart="6dp"
+            android:layout_marginStart="4dp"
             android:text="Localhost"
-            android:textSize="11sp"
+            android:textSize="10sp"
             android:textAllCaps="false"
             android:padding="0dp"
             android:textColor="@color/primary_blue" />
@@ -101,7 +114,7 @@
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_marginTop="6dp"
-        android:text="Tip: Real Android phones must use your PC's Wi-Fi IP address (port 5000) or adb reverse."
+        android:text="Tip: Render Cloud (https://shopassist-ai-f6hl.onrender.com) works anywhere over mobile data and Wi-Fi."
         android:textColor="@color/muted_text"
         android:textSize="11sp" />
 
