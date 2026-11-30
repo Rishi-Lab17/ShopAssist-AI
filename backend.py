@@ -315,8 +315,12 @@ def is_suspicious_offer(query: str, title: str, price: float, target_price: floa
         if clean_mt not in clean_title:
             return True
 
-    # 3. Known brand validation if query contains an explicit brand
-    brands = ("sony", "apple", "samsung", "bose", "dell", "lenovo", "asus", "hp")
+    # 3. Known brand / product line validation if query contains an explicit brand
+    brands = (
+        "sony", "apple", "samsung", "bose", "dell", "lenovo", "asus", "hp",
+        "iphone", "ipad", "macbook", "pixel", "oneplus", "xiaomi", "redmi",
+        "realme", "motorola", "oppo", "vivo", "boat", "jbl"
+    )
     for b in brands:
         if b in q_words and b not in t_lower:
             return True
