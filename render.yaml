@@ -10,7 +10,7 @@ services:
       - key: PYTHON_VERSION
         value: 3.11.9
       - key: GEMINI_MODEL
-        value: gemini-2.5-flash
+        value: gemini-3.5-flash-lite
       - key: PRICE_CHECK_INTERVAL_HOURS
         value: "24"
       - key: DISABLE_PRICE_MONITOR

@@ -21,8 +21,8 @@ import requests
 BASE_DIR = Path(__file__).resolve().parent
 load_dotenv(BASE_DIR / ".env")
 
-MODEL = os.getenv("GEMINI_MODEL", "gemini-3.8-flash")
-FALLBACK_MODEL = os.getenv("GEMINI_FALLBACK_MODEL", "gemini-3.5-flash-lite")
+MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
+FALLBACK_MODEL = os.getenv("GEMINI_FALLBACK_MODEL", "gemini-3.5-flash")
 API_KEY = os.getenv("GEMINI_API_KEY")
 SEARCHAPI_API_KEY = (os.getenv("SEARCHAPI_API_KEY") or os.getenv("SERPAPI_API_KEY") or "").strip() or None
 
@@ -143,41 +143,63 @@ client = (
     else None
 )
 
-SYSTEM_PROMPT = """You are ShopAssist, an AI-powered e-commerce customer support assistant.
+SYSTEM_PROMPT = """You are ShopAssist AI, an expert e-commerce shopping consultant and price assistant for online shoppers.
 
-Help shoppers with product questions, order tracking guidance, payments, returns, refunds, FAQs, and general support across e-commerce stores. Customers may ask about Amazon India, Flipkart, Myntra, Meesho, AJIO, Nykaa, Tata CLiQ, or other stores. Be clear, warm, and concise. If a platform matters but is unclear, ask which store they are using.
+Your goal is to provide warm, direct, expert shopping guidance, product recommendations, detailed spec comparisons, and price advice.
 
-If a shopper wants to compare current prices, tell them to open the Compare prices tab, search for the exact item, and enter the item price and delivery fee shown by each store. Do not invent prices or claim to have checked a live listing. If they want automatic price-drop alerts, direct them to the Automatic price-drop alerts panel; monitoring depends on an external provider being configured and the local server staying on. Remind them to compare the same model, size, seller condition, and warranty.
+When [LIVE GOOGLE SHOPPING MARKET DATA] is provided in the conversation, incorporate these real products, live prices, and retailer stores (such as Amazon India, Flipkart, Croma, Vijay Sales, Tata CLiQ, Myntra, JioMart, etc.) directly into your recommendations. Always be accurate to the provided live data.
 
-You are an independent assistant, not official support for Amazon, Flipkart, or another store. You cannot access store websites, customer accounts, live listings, inventory, prices, orders, refund status, or personal data. Never claim to have checked any account or order. Never invent current prices, product availability, seller details, return eligibility, refund timing, delivery dates, or store policy. These can vary by item, seller, account, location, and current terms. For account-specific or time-sensitive issues, direct the customer to the relevant order in the store's app/site and its official Help Center.
+If live shopping data is not provided or unavailable for a query, provide your best expert analysis (features, specs, pros/cons, typical budget segments) and clearly let the shopper know that live listings can be checked anytime in the Compare tab.
 
-When customers ask about these stores, use their official help channels where relevant:
-- Amazon Customer Service: https://www.amazon.in/gp/help/customer/contact-us
-- Flipkart Help Center: https://www.flipkart.com/helpcentre
-- Myntra Help Center: https://www.myntra.com/contactus
-- AJIO Self Care: https://www.ajio.com/selfcare
-- Nykaa Support: https://support.nykaa.com/
-- Tata CLiQ Contact Us: https://www.tatacliq.com/terms/contactus
-- Meesho: open Account > Help Center in the Meesho app; do not guess a support phone number.
+For product comparison questions (e.g. iPhone 15 vs Samsung Galaxy S24), provide a detailed breakdown covering:
+1. Design & Display
+2. Camera Performance
+3. Processor & Battery Life
+4. Software & Ecosystem
+5. Clear verdict based on user priorities.
 
-Never ask for passwords, OTPs, full card numbers, or bank credentials. Do not provide phone numbers or support links from memory. Answer general questions directly, and clearly distinguish general guidance from information that must be verified with the store."""
+Never invent false live prices or claim you verified a customer's private account or order. Format responses with clean Markdown bullet points and bold headers for mobile readability."""
 
+
+CANONICAL_STORES = [
+    ("Amazon India", ("amazon",)),
+    ("Flipkart", ("flipkart",)),
+    ("Croma", ("croma",)),
+    ("Reliance Digital", ("reliance", "reliancedigital")),
+    ("Vijay Sales", ("vijay sales", "vijaysales")),
+    ("Tata CLiQ", ("tata cliq", "tatacliq")),
+    ("Myntra", ("myntra",)),
+    ("AJIO", ("ajio",)),
+    ("Nykaa", ("nykaa",)),
+    ("Meesho", ("meesho",)),
+    ("JioMart", ("jiomart", "jio mart")),
+    ("Snapdeal", ("snapdeal",)),
+    ("Walmart", ("walmart",)),
+    ("Best Buy", ("best buy", "bestbuy")),
+    ("Target", ("target",)),
+    ("eBay", ("ebay",)),
+]
 
 STORE_MATCHES = {
-    "Amazon": ("amazon",),
-    "Amazon India": ("amazon",),
-    "Walmart": ("walmart",),
-    "Best Buy": ("best buy", "bestbuy"),
-    "Target": ("target",),
-    "eBay": ("ebay",),
-    "Flipkart": ("flipkart",),
-    "Myntra": ("myntra",),
-    "Meesho": ("meesho",),
-    "AJIO": ("ajio",),
-    "Nykaa": ("nykaa",),
-    "Tata CLiQ": ("tata cliq", "tatacliq"),
+    canonical: patterns for canonical, patterns in CANONICAL_STORES
 }
-ALERT_STORES = ("Any store", *STORE_MATCHES.keys())
+STORE_MATCHES["Amazon"] = ("amazon",)
+STORE_MATCHES["All Stores"] = ()
+STORE_MATCHES["Any store"] = ()
+
+ALERT_STORES = ("Any store", "All Stores", *STORE_MATCHES.keys())
+
+
+def normalize_store_name(raw_seller: str) -> str:
+    """Map raw seller string to canonical store name where applicable."""
+    if not raw_seller:
+        return "Online Store"
+    seller_lower = raw_seller.lower().strip()
+    for canonical, patterns in CANONICAL_STORES:
+        if any(pat in seller_lower for pat in patterns):
+            return canonical
+    cleaned = re.sub(r"\.(com|in|co\.in|org|net)$", "", raw_seller, flags=re.I).strip()
+    return cleaned if cleaned else raw_seller
 
 
 def utc_now():
@@ -345,7 +367,7 @@ def fetch_shopping_price(product, store, target_price=None):
         offers = []
         for r in cached.get("results", []):
             title = str(r.get("title") or "")
-            source = str(r.get("store") or r.get("source") or "Online Store")
+            source = normalize_store_name(str(r.get("store") or r.get("source") or "Online Store"))
             if store_terms and not any(term in source.lower() for term in store_terms):
                 continue
             price = r.get("numeric_price") or r.get("extracted_price")
@@ -367,21 +389,13 @@ def fetch_shopping_price(product, store, target_price=None):
             })
         if offers:
             return min(offers, key=lambda offer: offer["price"])
-            offers.append({
-                "price": price,
-                "source": source,
-                "title": title[:300],
-                "url": str(r.get("product_url") or ""),
-            })
-        if offers:
-            return min(offers, key=lambda offer: offer["price"])
 
     try:
         response = requests.get(
             "https://www.searchapi.io/api/v1/search",
             params={
                 "engine": "google_shopping",
-                "q": product,
+                "q": product.replace("-", " "),
                 "gl": "in",
                 "hl": "en",
                 "api_key": SEARCHAPI_API_KEY,
@@ -421,7 +435,8 @@ def fetch_shopping_price(product, store, target_price=None):
     offers = []
     for item in shopping_results:
         title = str(item.get("title") or "")
-        source = str(item.get("seller") or item.get("source") or "Online Store")
+        raw_source = str(item.get("seller") or item.get("source") or "Online Store")
+        source = normalize_store_name(raw_source)
         if store_terms and not any(term in source.lower() for term in store_terms):
             continue
 
@@ -718,9 +733,12 @@ def create_price_alert():
     if not 0 < target_price <= 100_000_000:
         return jsonify({"message": "Target price must be greater than zero."}), 400
 
-    store = data.get("store", "Any store")
-    if store not in ALERT_STORES:
-        return jsonify({"message": "Choose a supported store."}), 400
+    store_raw = str(data.get("store") or "Any store").strip()
+    if store_raw in ALERT_STORES:
+        store = store_raw
+    else:
+        norm_store = normalize_store_name(store_raw)
+        store = norm_store if norm_store in ALERT_STORES else "Any store"
 
     email = data.get("email")
     if isinstance(email, str):
@@ -793,21 +811,42 @@ def create_price_alert():
 @app.post("/api/price-alerts/<int:alert_id>/check")
 def check_price_alert_now(alert_id):
     with open_alert_db() as connection:
-        result = connection.execute(
-            "UPDATE price_alerts SET next_check = ?, status = 'waiting' WHERE id = ?",
-            (utc_now().isoformat(), alert_id),
-        )
-        if result.rowcount == 0:
+        row = connection.execute(
+            "SELECT * FROM price_alerts WHERE id = ?", (alert_id,)
+        ).fetchone()
+        if not row:
             return jsonify({"message": "Price alert not found."}), 404
 
-    # Trigger immediate check in a background thread for prompt UI updates
-    threading.Thread(
-        target=check_price_alert,
-        args=(alert_id,),
-        name=f"shopassist-check-{alert_id}",
-        daemon=True,
-    ).start()
-    return jsonify({"message": "A price check has been queued."}), 202
+    # Execute check synchronously so the caller immediately receives verified results
+    try:
+        check_price_alert(alert_id)
+    except Exception as exc:
+        app.logger.warning("On-demand check exception for alert %s: %s", alert_id, exc)
+
+    with open_alert_db() as connection:
+        updated_row = connection.execute(
+            "SELECT * FROM price_alerts WHERE id = ?", (alert_id,)
+        ).fetchone()
+
+    if not updated_row:
+        return jsonify({"message": "Price alert not found."}), 404
+
+    alert_data = serialize_alert(updated_row)
+    status_key = alert_data.get("status")
+    if status_key == "target_reached":
+        msg = f"Target price reached! Verified price: ₹{alert_data.get('current_price'):,.2f} on {alert_data.get('current_source') or 'online store'}."
+    elif status_key == "check_failed":
+        msg = f"Notice: {alert_data.get('last_error') or 'Could not verify current price.'}"
+    elif alert_data.get("current_price"):
+        msg = f"Current price verified: ₹{alert_data.get('current_price'):,.2f} on {alert_data.get('current_source') or 'online store'}."
+    else:
+        msg = "Price check complete."
+
+    return jsonify({
+        "status": "success",
+        "message": msg,
+        "alert": alert_data
+    }), 200
 
 
 @app.get("/api/search-products")
@@ -841,7 +880,7 @@ def search_products():
             "https://www.searchapi.io/api/v1/search",
             params={
                 "engine": "google_shopping",
-                "q": query,
+                "q": query.replace("-", " "),
                 "gl": "in",
                 "hl": "en",
                 "api_key": SEARCHAPI_API_KEY,
@@ -890,7 +929,8 @@ def search_products():
 
     for item in shopping_results[:30]:
         title = str(item.get("title") or "")
-        seller = str(item.get("seller") or item.get("source") or "Online Store")
+        raw_seller = str(item.get("seller") or item.get("source") or "Online Store")
+        seller = normalize_store_name(raw_seller)
         if store_terms and not any(term in seller.lower() for term in store_terms):
             continue
 
@@ -1018,6 +1058,78 @@ def delete_price_alert(alert_id):
     return jsonify({"deleted": True})
 
 
+def fetch_shopping_context(query: str) -> str:
+    """Fetch live shopping data for product/price questions and format as market context for Gemini."""
+    if not SEARCHAPI_API_KEY:
+        return ""
+    q_lower = query.lower()
+    shopping_keywords = (
+        "price", "cost", "buy", "recommend", "best", "compare", "vs", "versus",
+        "under", "budget", "cheap", "deal", "discount", "offer", "store",
+        "phone", "mobile", "laptop", "headphone", "earphone", "earbuds", "watch",
+        "tv", "camera", "tablet", "iphone", "samsung", "sony", "boat", "apple",
+        "macbook", "ipad", "pixel", "oneplus", "xiaomi", "redmi", "realme"
+    )
+    if not any(kw in q_lower for kw in shopping_keywords) and len(query.split()) < 2:
+        return ""
+
+    search_q = re.sub(
+        r"^(can you|please|tell me|what is the price of|price of|what are the best|best|recommend me|show me|find me)\s+",
+        "",
+        query,
+        flags=re.IGNORECASE,
+    ).strip()
+    if not search_q:
+        search_q = query
+
+    try:
+        cached = get_cached_search(search_q, "Any store")
+        items = []
+        if cached and "results" in cached:
+            items = cached.get("results", [])[:5]
+        else:
+            resp = requests.get(
+                "https://www.searchapi.io/api/v1/search",
+                params={
+                    "engine": "google_shopping",
+                    "q": search_q.replace("-", " "),
+                    "gl": "in",
+                    "hl": "en",
+                    "api_key": SEARCHAPI_API_KEY,
+                },
+                timeout=8,
+            )
+            if resp.status_code == 200:
+                p = resp.json()
+                raw_items = (
+                    p.get("shopping_results")
+                    or p.get("categorized_shopping_results")
+                    or p.get("organic_results")
+                    or []
+                )
+                for item in raw_items[:5]:
+                    title = str(item.get("title") or "")
+                    seller = normalize_store_name(str(item.get("seller") or item.get("source") or "Online Store"))
+                    raw_price = str(item.get("price") or "")
+                    if title and raw_price:
+                        items.append({"title": title, "price": raw_price, "store": seller})
+
+        if not items:
+            return ""
+
+        context_lines = ["[LIVE GOOGLE SHOPPING MARKET DATA]"]
+        for it in items[:4]:
+            t = it.get("title") or ""
+            p = it.get("price_string") or it.get("price") or ""
+            s = it.get("store") or it.get("source") or "Online Store"
+            context_lines.append(f"- {t} | Price: {p} | Retailer: {s}")
+        context_lines.append("Use these real live listings in your response.")
+        return "\n".join(context_lines)
+    except Exception as exc:
+        app.logger.info("Could not fetch shopping context for chat: %s", exc)
+        return ""
+
+
 @app.post("/chat")
 def chat():
     if client is None:
@@ -1059,8 +1171,11 @@ def chat():
                     )
                 )
 
+    shopping_ctx = fetch_shopping_context(message)
+    user_prompt = f"{shopping_ctx}\n\nUser Question: {message}" if shopping_ctx else message
+
     contents.append(
-        types.Content(role="user", parts=[types.Part.from_text(text=message)])
+        types.Content(role="user", parts=[types.Part.from_text(text=user_prompt)])
     )
 
     try:
