@@ -3,6 +3,7 @@ package com.shopassist.mobile.ui.util
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.LruCache
+import android.view.View
 import android.widget.ImageView
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -22,34 +23,61 @@ object ImageLoader {
         }
     }
 
+    fun isValidImageUrl(url: String?): Boolean {
+        if (url.isNullOrBlank()) return false
+        val trimmed = url.trim()
+        return trimmed.startsWith("https://", ignoreCase = true) ||
+            trimmed.startsWith("http://", ignoreCase = true)
+    }
+
     fun load(
         scope: CoroutineScope,
         url: String?,
         imageView: ImageView,
-        placeholderResId: Int = com.shopassist.mobile.R.drawable.ic_shopassist_logo
+        placeholderResId: Int = com.shopassist.mobile.R.drawable.ic_shopassist_logo,
+        hideWhenUnavailable: Boolean = true
     ) {
-        if (url.isNullOrBlank()) {
-            imageView.setImageResource(placeholderResId)
+        if (!isValidImageUrl(url)) {
             imageView.tag = null
+            if (hideWhenUnavailable) {
+                imageView.setImageDrawable(null)
+                imageView.visibility = View.GONE
+            } else {
+                imageView.setImageResource(placeholderResId)
+                imageView.visibility = View.VISIBLE
+            }
             return
         }
 
-        val cached = memoryCache.get(url)
+        val cleanUrl = url!!.trim()
+        val cached = memoryCache.get(cleanUrl)
         if (cached != null) {
+            imageView.tag = cleanUrl
             imageView.setImageBitmap(cached)
-            imageView.tag = url
+            imageView.visibility = View.VISIBLE
             return
         }
 
-        imageView.setImageResource(placeholderResId)
-        imageView.tag = url
+        imageView.tag = cleanUrl
+        if (hideWhenUnavailable) {
+            // Do not reserve empty placeholder space while loading or if download fails
+            imageView.setImageDrawable(null)
+            imageView.visibility = View.GONE
+        } else {
+            imageView.setImageResource(placeholderResId)
+            imageView.visibility = View.VISIBLE
+        }
 
         scope.launch {
-            val bitmap = fetchBitmap(url)
-            if (bitmap != null) {
-                memoryCache.put(url, bitmap)
-                if (imageView.tag == url) {
+            val bitmap = fetchBitmap(cleanUrl)
+            if (imageView.tag == cleanUrl) {
+                if (bitmap != null) {
+                    memoryCache.put(cleanUrl, bitmap)
                     imageView.setImageBitmap(bitmap)
+                    imageView.visibility = View.VISIBLE
+                } else if (hideWhenUnavailable) {
+                    imageView.setImageDrawable(null)
+                    imageView.visibility = View.GONE
                 }
             }
         }

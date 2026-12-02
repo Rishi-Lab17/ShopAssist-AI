@@ -6,6 +6,7 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.ImageView
+import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.button.MaterialButton
@@ -18,7 +19,8 @@ class ProductAdapter(
     private val scope: CoroutineScope,
     private var products: List<ProductSearchResult> = emptyList(),
     private val onVisitStoreClick: (ProductSearchResult) -> Unit,
-    private val onSetAlertClick: (ProductSearchResult) -> Unit
+    private val onSetAlertClick: (ProductSearchResult) -> Unit,
+    private val onDetailsClick: (ProductSearchResult) -> Unit = onVisitStoreClick
 ) : RecyclerView.Adapter<ProductAdapter.ProductViewHolder>() {
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ProductViewHolder {
@@ -28,55 +30,111 @@ class ProductAdapter(
 
     override fun onBindViewHolder(holder: ProductViewHolder, position: Int) {
         val product = products[position]
-        holder.tvStore.text = product.store
-        holder.tvTitle.text = product.title
-        holder.tvPrice.text = product.price
+        val ui = ProductCardUiMapper.map(product)
 
-        val isVerifiedPrice = product.priceStatus == "verified_from_source" ||
-            (product.priceStatus == null && product.productUrl != null)
-        if (product.price.length > 16) {
-            holder.tvPrice.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+        // Source badge (e.g. "AI Research" or verified retailer name)
+        holder.tvStore.text = ui.sourceBadgeText
+        if (ui.verificationStyle == VerificationStyle.VERIFIED) {
+            holder.tvStore.setBackgroundResource(R.drawable.bg_badge_green)
+            holder.tvStore.setTextColor(Color.parseColor("#1B8A5A"))
         } else {
-            holder.tvPrice.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+            holder.tvStore.setBackgroundResource(R.drawable.bg_badge_blue)
+            holder.tvStore.setTextColor(Color.parseColor("#315EEA"))
         }
-        holder.tvPrice.setTextColor(
-            if (isVerifiedPrice) Color.parseColor("#28B77A") else Color.parseColor("#E65100")
-        )
 
-        ImageLoader.load(scope, product.thumbnail, holder.ivThumbnail)
-
-        val statusOrRatingText = buildString {
-            if (product.rating != null) {
-                append("★ ").append(String.format("%.1f", product.rating))
-                if (product.reviews != null && product.reviews > 0) {
-                    append(" (").append(product.reviews).append(")")
-                }
-            } else if (product.verificationStatus == "verified_grounded") {
-                append("Verified Source")
-            } else if (product.verificationStatus == "ai_estimate_unverified") {
-                append("AI Estimate")
-            } else {
-                append("Unverified")
+        // Verification badge (separate from source badge)
+        holder.tvVerificationBadge.text = ui.verificationBadgeText
+        when (ui.verificationStyle) {
+            VerificationStyle.VERIFIED -> {
+                holder.tvVerificationBadge.setBackgroundResource(R.drawable.bg_badge_green)
+                holder.tvVerificationBadge.setTextColor(Color.parseColor("#1B8A5A"))
+            }
+            VerificationStyle.GROUNDED_NO_PRICE -> {
+                holder.tvVerificationBadge.setBackgroundResource(R.drawable.bg_badge_blue)
+                holder.tvVerificationBadge.setTextColor(Color.parseColor("#315EEA"))
+            }
+            VerificationStyle.UNVERIFIED_ESTIMATE -> {
+                holder.tvVerificationBadge.setBackgroundResource(R.drawable.bg_badge_amber)
+                holder.tvVerificationBadge.setTextColor(Color.parseColor("#B45309"))
             }
         }
-        holder.tvRating.text = statusOrRatingText
 
-        val detailsLine = product.delivery?.takeIf { it.isNotBlank() }
-            ?: product.bestFor?.takeIf { it.isNotBlank() }
-        if (detailsLine != null) {
-            holder.tvDelivery.visibility = View.VISIBLE
-            holder.tvDelivery.text = detailsLine
+        // Thumbnail: completely hidden (View.GONE) unless a valid image URL loads
+        if (ui.showImage) {
+            ImageLoader.load(scope, product.thumbnail, holder.ivThumbnail, hideWhenUnavailable = true)
         } else {
-            holder.tvDelivery.visibility = View.GONE
+            holder.ivThumbnail.tag = null
+            holder.ivThumbnail.setImageDrawable(null)
+            holder.ivThumbnail.visibility = View.GONE
         }
 
-        holder.btnBuy.text = if (!product.productUrl.isNullOrBlank()) "Visit Source" else "View Details"
+        // Brand / Model / Category subtitle
+        if (ui.brandModelSubtitle != null) {
+            holder.tvBrandModel.visibility = View.VISIBLE
+            holder.tvBrandModel.text = ui.brandModelSubtitle
+        } else {
+            holder.tvBrandModel.visibility = View.GONE
+        }
+
+        // Product Title
+        holder.tvTitle.text = ui.title
+
+        // Price & helper note
+        holder.tvPrice.text = ui.priceText
+        holder.tvPriceSubtext.text = ui.priceSubtext
+        when (ui.priceStyle) {
+            PriceStyle.VERIFIED -> {
+                holder.tvPrice.setTextColor(Color.parseColor("#1B8A5A"))
+                holder.tvPrice.setTextSize(
+                    TypedValue.COMPLEX_UNIT_SP,
+                    if (ui.priceText.length > 18) 15f else 18f
+                )
+            }
+            PriceStyle.AI_ESTIMATE -> {
+                holder.tvPrice.setTextColor(Color.parseColor("#C2410C"))
+                holder.tvPrice.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            }
+            PriceStyle.UNAVAILABLE -> {
+                holder.tvPrice.setTextColor(Color.parseColor("#475569"))
+                holder.tvPrice.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
+            }
+        }
+
+        // Rating ("Rating unavailable" when no real rating exists)
+        holder.tvRating.text = ui.ratingText
+        holder.tvRating.setTextColor(
+            if (ui.hasRealRating) Color.parseColor("#19233A") else Color.parseColor("#6F7B91")
+        )
+
+        // Short Description
+        if (ui.descriptionText != null) {
+            holder.tvDescription.visibility = View.VISIBLE
+            holder.tvDescription.text = ui.descriptionText
+        } else {
+            holder.tvDescription.visibility = View.GONE
+        }
+
+        // Key Specifications (2-3 bullets)
+        if (ui.specsFormattedText != null) {
+            holder.llSpecsSection.visibility = View.VISIBLE
+            holder.tvSpecs.text = ui.specsFormattedText
+        } else {
+            holder.llSpecsSection.visibility = View.GONE
+        }
+
+        // Action buttons & card tap
+        holder.btnBuy.text = ui.primaryActionText
+        holder.btnBuy.setIconResource(
+            if (ui.hasDirectUrl) R.drawable.ic_open_in_new else R.drawable.ic_info
+        )
         holder.btnBuy.setOnClickListener {
             onVisitStoreClick(product)
         }
-
         holder.btnAlert.setOnClickListener {
             onSetAlertClick(product)
+        }
+        holder.itemView.setOnClickListener {
+            onDetailsClick(product)
         }
     }
 
@@ -90,10 +148,15 @@ class ProductAdapter(
     class ProductViewHolder(itemView: View) : RecyclerView.ViewHolder(itemView) {
         val ivThumbnail: ImageView = itemView.findViewById(R.id.ivProductThumbnail)
         val tvStore: TextView = itemView.findViewById(R.id.tvProductStore)
-        val tvRating: TextView = itemView.findViewById(R.id.tvProductRating)
+        val tvVerificationBadge: TextView = itemView.findViewById(R.id.tvProductVerificationBadge)
+        val tvBrandModel: TextView = itemView.findViewById(R.id.tvProductBrandModel)
         val tvTitle: TextView = itemView.findViewById(R.id.tvProductTitle)
         val tvPrice: TextView = itemView.findViewById(R.id.tvProductPrice)
-        val tvDelivery: TextView = itemView.findViewById(R.id.tvProductDelivery)
+        val tvPriceSubtext: TextView = itemView.findViewById(R.id.tvProductPriceSubtext)
+        val tvRating: TextView = itemView.findViewById(R.id.tvProductRating)
+        val tvDescription: TextView = itemView.findViewById(R.id.tvProductDescription)
+        val llSpecsSection: LinearLayout = itemView.findViewById(R.id.llProductSpecsSection)
+        val tvSpecs: TextView = itemView.findViewById(R.id.tvProductSpecs)
         val btnAlert: MaterialButton = itemView.findViewById(R.id.btnSetAlert)
         val btnBuy: MaterialButton = itemView.findViewById(R.id.btnBuyStore)
     }

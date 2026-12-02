@@ -204,6 +204,36 @@
         android:textColor="@color/muted_text"
         android:textSize="12sp" />
 
+    <!-- Optional Compact AI Research Summary Banner -->
+    <com.google.android.material.card.MaterialCardView
+        android:id="@+id/cardCompareSummary"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="14dp"
+        android:layout_marginEnd="14dp"
+        android:layout_marginBottom="4dp"
+        android:visibility="gone"
+        app:cardCornerRadius="12dp"
+        app:cardElevation="0dp"
+        app:strokeWidth="1dp"
+        app:strokeColor="#D5E0FC"
+        app:cardBackgroundColor="#F2F6FF">
+
+        <TextView
+            android:id="@+id/tvCompareSummary"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
+            android:paddingTop="9dp"
+            android:paddingBottom="9dp"
+            android:textColor="@color/ink_text"
+            android:textSize="12.5sp"
+            android:lineSpacingExtra="2dp"
+            android:maxLines="2"
+            android:ellipsize="end" />
+    </com.google.android.material.card.MaterialCardView>
+
     <!-- Results Area -->
     <FrameLayout
         android:layout_width="match_parent"

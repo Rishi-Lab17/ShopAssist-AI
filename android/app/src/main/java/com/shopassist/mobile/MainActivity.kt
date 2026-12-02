@@ -45,6 +45,7 @@ import com.shopassist.mobile.data.repository.ShopAssistRepository
 import com.shopassist.mobile.ui.alerts.AlertsAdapter
 import com.shopassist.mobile.ui.chat.ChatAdapter
 import com.shopassist.mobile.ui.compare.CompareErrorClassifier
+import com.shopassist.mobile.ui.compare.CompareStatusFormatter
 import com.shopassist.mobile.ui.compare.ProductAdapter
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -97,6 +98,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var cgStoreFilter: ChipGroup
     private lateinit var pbCompareLoading: ProgressBar
     private lateinit var tvCompareStatus: TextView
+    private lateinit var cardCompareSummary: MaterialCardView
+    private lateinit var tvCompareSummary: TextView
     private lateinit var rvCompareProducts: RecyclerView
     private lateinit var llCompareEmptyState: LinearLayout
     private lateinit var llCompareErrorState: LinearLayout
@@ -243,6 +246,8 @@ class MainActivity : AppCompatActivity() {
         cgStoreFilter = findViewById(R.id.cgStoreFilter)
         pbCompareLoading = findViewById(R.id.pbCompareLoading)
         tvCompareStatus = findViewById(R.id.tvCompareStatus)
+        cardCompareSummary = findViewById(R.id.cardCompareSummary)
+        tvCompareSummary = findViewById(R.id.tvCompareSummary)
         rvCompareProducts = findViewById(R.id.rvCompareProducts)
         llCompareEmptyState = findViewById(R.id.llCompareEmptyState)
         llCompareErrorState = findViewById(R.id.llCompareErrorState)
@@ -458,10 +463,18 @@ class MainActivity : AppCompatActivity() {
                     prefillStore = product.store,
                     prefillUrl = product.productUrl ?: ""
                 )
+            },
+            onDetailsClick = { product ->
+                showProductResearchDetailsDialog(product)
             }
         )
         rvCompareProducts.layoutManager = LinearLayoutManager(this)
         rvCompareProducts.adapter = productAdapter
+
+        cardCompareSummary.setOnClickListener {
+            val isCollapsed = tvCompareSummary.maxLines <= 2
+            tvCompareSummary.maxLines = if (isCollapsed) 20 else 2
+        }
 
         btnCompareSearch.setOnClickListener {
             performProductSearch()
@@ -519,6 +532,7 @@ class MainActivity : AppCompatActivity() {
         pbCompareLoading.visibility = View.VISIBLE
         llCompareEmptyState.visibility = View.GONE
         llCompareErrorState.visibility = View.GONE
+        cardCompareSummary.visibility = View.GONE
         tvCompareStatus.text = "Researching \"$query\" with Gemini AI..."
 
         lifecycleScope.launch {
@@ -528,29 +542,26 @@ class MainActivity : AppCompatActivity() {
                     lastResearchSummary = res.comparisonSummary
                     lastResearchDisclaimer = res.disclaimer
                     productAdapter.submitList(res.items)
+                    tvCompareStatus.text = CompareStatusFormatter.formatResultsStatus(query, res)
                     if (res.items.isEmpty()) {
                         rvCompareProducts.visibility = View.GONE
                         llCompareEmptyState.visibility = View.VISIBLE
-                        tvCompareStatus.text = "No research results found for \"$query\". Try a broader product name."
+                        cardCompareSummary.visibility = View.GONE
                     } else {
                         rvCompareProducts.visibility = View.VISIBLE
                         llCompareEmptyState.visibility = View.GONE
-                        val modeLabel = if (res.groundingUsed) {
-                            "Verified grounded research"
+                        if (res.comparisonSummary.isNotBlank()) {
+                            tvCompareSummary.maxLines = 2
+                            tvCompareSummary.text = res.comparisonSummary
+                            cardCompareSummary.visibility = View.VISIBLE
                         } else {
-                            "AI research (unverified estimates • no live store links)"
+                            cardCompareSummary.visibility = View.GONE
                         }
-                        val cacheLabel = if (res.cached) " • Cached" else ""
-                        val summaryPreview = if (res.comparisonSummary.isNotBlank()) {
-                            "\n${res.comparisonSummary}"
-                        } else {
-                            ""
-                        }
-                        tvCompareStatus.text = "Found ${res.items.size} items • $modeLabel$cacheLabel$summaryPreview"
                     }
                 }.onFailure { error ->
                     rvCompareProducts.visibility = View.GONE
                     llCompareEmptyState.visibility = View.GONE
+                    cardCompareSummary.visibility = View.GONE
                     llCompareErrorState.visibility = View.VISIBLE
                     val errorUi = CompareErrorClassifier.classify(
                         error = error,
@@ -564,6 +575,7 @@ class MainActivity : AppCompatActivity() {
             } catch (e: Exception) {
                 rvCompareProducts.visibility = View.GONE
                 llCompareEmptyState.visibility = View.GONE
+                cardCompareSummary.visibility = View.GONE
                 llCompareErrorState.visibility = View.VISIBLE
                 tvCompareErrorTitle.text = "Product Research Error"
                 tvCompareErrorMessage.text = "Unexpected error: ${e.message}"
