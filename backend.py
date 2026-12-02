@@ -439,7 +439,13 @@ def fetch_shopping_price(product, store, target_price=None):
         raise RuntimeError("SearchApi returned an unexpected response format")
 
     if payload.get("error"):
-        raise RuntimeError(f"SearchApi error: {payload.get('error')}")
+        err_text = str(payload.get("error"))
+        lower_err = err_text.lower()
+        if any(kw in lower_err for kw in ("quota", "rate limit", "used all", "credit", "upgrade your plan")):
+            raise RuntimeError("SearchApi request rate limit or quota reached.")
+        if any(kw in lower_err for kw in ("invalid api key", "unauthorized", "unauthenticated")):
+            raise PermissionError("SearchApi API key is invalid or unauthorized")
+        raise RuntimeError(f"SearchApi error: {err_text}")
 
     shopping_results = (
         payload.get("shopping_results")
@@ -883,6 +889,7 @@ def search_products():
         return jsonify({
             "configured": False,
             "status": "error",
+            "error_code": "missing_api_key",
             "message": "SearchApi key not configured on backend. Add SEARCHAPI_API_KEY to your .env file."
         }), 503
 
@@ -905,34 +912,99 @@ def search_products():
             timeout=25,
         )
     except requests.exceptions.Timeout:
-        return jsonify({"message": "Search request timed out. Please try again."}), 504
+        return jsonify({
+            "configured": True,
+            "status": "error",
+            "error_code": "provider_timeout",
+            "message": "Search request timed out. Please try again."
+        }), 504
     except Exception as exc:
-        return jsonify({"message": f"Network error searching products: {exc}"}), 502
+        return jsonify({
+            "configured": True,
+            "status": "error",
+            "error_code": "network_error",
+            "message": f"Network error searching products: {exc}"
+        }), 502
 
     if response.status_code in (401, 403):
         return jsonify({
+            "configured": True,
             "status": "error",
+            "error_code": "invalid_api_key",
             "message": "Invalid or unauthorized SearchApi key. Please check your SEARCHAPI_API_KEY in .env."
         }), 502
 
     if response.status_code in (402, 429):
         return jsonify({
+            "configured": True,
             "status": "error",
+            "error_code": "quota_exceeded",
             "message": "SearchApi free search quota exhausted or rate limit reached. Please try again later."
         }), 429
 
     if response.status_code != 200:
-        return jsonify({"message": f"SearchApi returned HTTP {response.status_code}"}), 502
+        provider_err = ""
+        try:
+            err_payload = response.json()
+            if isinstance(err_payload, dict):
+                provider_err = str(err_payload.get("error") or err_payload.get("message") or "").strip()
+        except Exception:
+            provider_err = ""
+        lower_err = provider_err.lower()
+        if any(kw in lower_err for kw in ("quota", "rate limit", "used all", "credit", "upgrade your plan")):
+            return jsonify({
+                "configured": True,
+                "status": "error",
+                "error_code": "quota_exceeded",
+                "message": "SearchApi free search quota exhausted or rate limit reached. Please try again later."
+            }), 429
+        if any(kw in lower_err for kw in ("invalid api key", "unauthorized", "unauthenticated")):
+            return jsonify({
+                "configured": True,
+                "status": "error",
+                "error_code": "invalid_api_key",
+                "message": "Invalid or unauthorized SearchApi key. Please check your SEARCHAPI_API_KEY in .env."
+            }), 502
+        detail = f": {provider_err}" if provider_err else ""
+        return jsonify({
+            "configured": True,
+            "status": "error",
+            "error_code": "provider_error",
+            "message": f"SearchApi returned HTTP {response.status_code}{detail}"
+        }), 502
 
     try:
         payload = response.json()
     except Exception:
-        return jsonify({"message": "Invalid JSON response from SearchApi"}), 502
+        return jsonify({
+            "configured": True,
+            "status": "error",
+            "error_code": "invalid_provider_response",
+            "message": "Invalid JSON response from SearchApi"
+        }), 502
 
     if payload.get("error"):
+        err_text = str(payload.get("error"))
+        lower_err = err_text.lower()
+        if any(kw in lower_err for kw in ("quota", "rate limit", "used all", "credit", "upgrade your plan")):
+            return jsonify({
+                "configured": True,
+                "status": "error",
+                "error_code": "quota_exceeded",
+                "message": "SearchApi free search quota exhausted or rate limit reached. Please try again later."
+            }), 429
+        if any(kw in lower_err for kw in ("invalid api key", "unauthorized", "unauthenticated")):
+            return jsonify({
+                "configured": True,
+                "status": "error",
+                "error_code": "invalid_api_key",
+                "message": "Invalid or unauthorized SearchApi key. Please check your SEARCHAPI_API_KEY in .env."
+            }), 502
         return jsonify({
+            "configured": True,
             "status": "error",
-            "message": f"SearchApi error: {payload.get('error')}"
+            "error_code": "provider_error",
+            "message": f"SearchApi error: {err_text}"
         }), 502
 
     results = []

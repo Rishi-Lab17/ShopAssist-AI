@@ -15,6 +15,13 @@ import java.net.URL
 import java.net.URLEncoder
 import java.util.Locale
 
+class ApiHttpException(
+    val statusCode: Int,
+    val errorCode: String? = null,
+    val providerConfigured: Boolean? = null,
+    override val message: String
+) : Exception(message)
+
 object ShopAssistApiClient {
 
     // Accommodate Render Free tier initial container spin-up (30-50s cold start)
@@ -30,6 +37,36 @@ object ShopAssistApiClient {
         if (!has(key) || isNull(key)) return default
         val v = optString(key).trim()
         return if (v.isEmpty() || v.equals("null", ignoreCase = true)) default else v
+    }
+
+    private fun parseApiHttpException(code: Int, errorText: String): ApiHttpException {
+        val cleanFallback = errorText.ifBlank { "HTTP $code" }
+        return try {
+            val errJson = JSONObject(errorText)
+            val errorMsg = errJson.optSafeString("message")
+                ?: errJson.optSafeString("reply")
+                ?: errJson.optSafeString("error")
+                ?: cleanFallback
+            val errorCode = errJson.optSafeString("error_code")
+            val configured = if (errJson.has("configured") && !errJson.isNull("configured")) {
+                errJson.optBoolean("configured")
+            } else {
+                null
+            }
+            ApiHttpException(
+                statusCode = code,
+                errorCode = errorCode,
+                providerConfigured = configured,
+                message = errorMsg
+            )
+        } catch (_: Exception) {
+            ApiHttpException(
+                statusCode = code,
+                errorCode = null,
+                providerConfigured = null,
+                message = cleanFallback
+            )
+        }
     }
 
     private fun parsePriceAlertItem(obj: JSONObject, fallbackId: Int = 0): PriceAlertItem {
@@ -84,7 +121,7 @@ object ShopAssistApiClient {
                 Result.success(health)
             } else {
                 val errorStream = conn.errorStream?.bufferedReader()?.use { it.readText() } ?: ""
-                Result.failure(Exception("HTTP $code: $errorStream"))
+                Result.failure(ApiHttpException(code, null, null, "HTTP $code: $errorStream"))
             }
         } catch (e: Exception) {
             Result.failure(e)
@@ -140,13 +177,7 @@ object ShopAssistApiClient {
                 }
             } else {
                 val errorText = conn.errorStream?.bufferedReader()?.use { it.readText() } ?: "Server error $code"
-                val errorMsg = try {
-                    val errJson = JSONObject(errorText)
-                    errJson.optSafeString("reply") ?: errJson.optSafeString("message") ?: errJson.optSafeString("error") ?: errorText
-                } catch (_: Exception) {
-                    errorText
-                }
-                Result.failure(Exception(errorMsg))
+                Result.failure(parseApiHttpException(code, errorText))
             }
         } catch (e: Exception) {
             Result.failure(e)
@@ -213,13 +244,7 @@ object ShopAssistApiClient {
                 Result.success(list)
             } else {
                 val errorText = conn.errorStream?.bufferedReader()?.use { it.readText() } ?: "HTTP $code"
-                val errorMsg = try {
-                    val errJson = JSONObject(errorText)
-                    errJson.optSafeString("message") ?: errJson.optSafeString("error") ?: errorText
-                } catch (_: Exception) {
-                    errorText
-                }
-                Result.failure(Exception(errorMsg))
+                Result.failure(parseApiHttpException(code, errorText))
             }
         } catch (e: Exception) {
             Result.failure(e)
@@ -255,13 +280,7 @@ object ShopAssistApiClient {
                 Result.success(list)
             } else {
                 val errorText = conn.errorStream?.bufferedReader()?.use { it.readText() } ?: "HTTP $code"
-                val errorMsg = try {
-                    val errJson = JSONObject(errorText)
-                    errJson.optSafeString("message") ?: errJson.optSafeString("error") ?: errorText
-                } catch (_: Exception) {
-                    errorText
-                }
-                Result.failure(Exception(errorMsg))
+                Result.failure(parseApiHttpException(code, errorText))
             }
         } catch (e: Exception) {
             Result.failure(e)
@@ -313,13 +332,7 @@ object ShopAssistApiClient {
                 Result.success(created)
             } else {
                 val errorText = conn.errorStream?.bufferedReader()?.use { it.readText() } ?: "HTTP $code"
-                val errorMsg = try {
-                    val errJson = JSONObject(errorText)
-                    errJson.optSafeString("message") ?: errJson.optSafeString("error") ?: errorText
-                } catch (_: Exception) {
-                    errorText
-                }
-                Result.failure(Exception(errorMsg))
+                Result.failure(parseApiHttpException(code, errorText))
             }
         } catch (e: Exception) {
             Result.failure(e)
@@ -345,13 +358,7 @@ object ShopAssistApiClient {
                 Result.success(Pair(msg, alertItem))
             } else {
                 val errorText = conn.errorStream?.bufferedReader()?.use { it.readText() } ?: "HTTP $code"
-                val errorMsg = try {
-                    val errJson = JSONObject(errorText)
-                    errJson.optSafeString("message") ?: errJson.optSafeString("error") ?: errorText
-                } catch (_: Exception) {
-                    errorText
-                }
-                Result.failure(Exception(errorMsg))
+                Result.failure(parseApiHttpException(code, errorText))
             }
         } catch (e: Exception) {
             Result.failure(e)
@@ -376,13 +383,7 @@ object ShopAssistApiClient {
                 Result.success(msg)
             } else {
                 val errorText = conn.errorStream?.bufferedReader()?.use { it.readText() } ?: "HTTP $code"
-                val errorMsg = try {
-                    val errJson = JSONObject(errorText)
-                    errJson.optSafeString("message") ?: errJson.optSafeString("error") ?: errorText
-                } catch (_: Exception) {
-                    errorText
-                }
-                Result.failure(Exception(errorMsg))
+                Result.failure(parseApiHttpException(code, errorText))
             }
         } catch (e: Exception) {
             Result.failure(e)

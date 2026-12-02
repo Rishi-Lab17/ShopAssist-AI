@@ -36,6 +36,7 @@ import com.google.android.material.card.MaterialCardView
 import com.google.android.material.chip.Chip
 import com.google.android.material.chip.ChipGroup
 import com.google.android.material.textfield.TextInputEditText
+import com.shopassist.mobile.data.api.ApiHttpException
 import com.shopassist.mobile.data.models.ChatMessage
 import com.shopassist.mobile.data.models.MessageSender
 import com.shopassist.mobile.data.models.PriceAlertItem
@@ -43,6 +44,7 @@ import com.shopassist.mobile.data.models.ProductSearchResult
 import com.shopassist.mobile.data.repository.ShopAssistRepository
 import com.shopassist.mobile.ui.alerts.AlertsAdapter
 import com.shopassist.mobile.ui.chat.ChatAdapter
+import com.shopassist.mobile.ui.compare.CompareErrorClassifier
 import com.shopassist.mobile.ui.compare.ProductAdapter
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -402,6 +404,8 @@ class MainActivity : AppCompatActivity() {
                     val errorMsg = error.message ?: "Connection error"
                     val formattedMsg = if (errorMsg.contains("10.0.2.2") && !repository.isRunningOnEmulator()) {
                         "Connection notice: 10.0.2.2 is only accessible inside an emulator. Please open Settings and select 'PC Wi-Fi (LAN)' with your PC's IP address (e.g. http://192.168.31.5:5000)."
+                    } else if (error is ApiHttpException) {
+                        "ShopAssist AI notice: $errorMsg"
                     } else {
                         "Unable to reach ShopAssist AI: $errorMsg. Please check your server connection."
                     }
@@ -533,21 +537,14 @@ class MainActivity : AppCompatActivity() {
                     rvCompareProducts.visibility = View.GONE
                     llCompareEmptyState.visibility = View.GONE
                     llCompareErrorState.visibility = View.VISIBLE
-                    val errorMsg = error.message ?: "Failed to connect to backend"
-
-                    if (errorMsg.contains("SearchApi", ignoreCase = true) || errorMsg.contains("SerpApi", ignoreCase = true) || errorMsg.contains("503")) {
-                        tvCompareErrorTitle.text = "Search Provider Key Required"
-                        tvCompareErrorMessage.text = "Live Google Shopping price comparison requires a SearchApi key configured on the backend.\n\nAdd SEARCHAPI_API_KEY to your backend .env file to enable live search across stores."
-                        tvCompareStatus.text = "Notice: SearchApi key not configured on backend."
-                    } else if (errorMsg.contains("10.0.2.2") && !repository.isRunningOnEmulator()) {
-                        tvCompareErrorTitle.text = "Physical Device Server Setup"
-                        tvCompareErrorMessage.text = "The app is attempting to connect to 10.0.2.2 which only works inside an Android Emulator.\n\nTap Settings below to select your PC's Wi-Fi LAN IP (e.g. http://192.168.31.5:5000)."
-                        tvCompareStatus.text = "Server notice: 10.0.2.2 unreachable from physical phone."
-                    } else {
-                        tvCompareErrorTitle.text = "Price Search Unavailable"
-                        tvCompareErrorMessage.text = "Could not reach server at ${repository.serverUrl}:\n$errorMsg"
-                        tvCompareStatus.text = "Search notice: $errorMsg"
-                    }
+                    val errorUi = CompareErrorClassifier.classify(
+                        error = error,
+                        serverUrl = repository.serverUrl,
+                        isEmulator = repository.isRunningOnEmulator()
+                    )
+                    tvCompareErrorTitle.text = errorUi.title
+                    tvCompareErrorMessage.text = errorUi.message
+                    tvCompareStatus.text = errorUi.statusText
                 }
             } catch (e: Exception) {
                 rvCompareProducts.visibility = View.GONE
