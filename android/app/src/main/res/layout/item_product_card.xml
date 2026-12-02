@@ -19,7 +19,7 @@
         android:orientation="vertical"
         android:padding="16dp">
 
-        <!-- Badge Header Row: Separate AI Research & Verification Badges -->
+        <!-- Badge Header Row: Retailer & Verification Status Badges -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -28,8 +28,9 @@
 
             <TextView
                 android:id="@+id/tvProductStore"
-                android:layout_width="wrap_content"
+                android:layout_width="0dp"
                 android:layout_height="wrap_content"
+                android:layout_weight="1"
                 android:background="@drawable/bg_badge_blue"
                 android:textColor="@color/primary_blue"
                 android:textSize="11sp"
@@ -40,7 +41,7 @@
                 android:paddingBottom="4dp"
                 android:maxLines="1"
                 android:ellipsize="end"
-                android:text="AI Research" />
+                android:text="Flipkart" />
 
             <TextView
                 android:id="@+id/tvProductVerificationBadge"
@@ -57,7 +58,7 @@
                 android:paddingBottom="4dp"
                 android:maxLines="1"
                 android:ellipsize="end"
-                android:text="Unverified Estimate" />
+                android:text="Partially Verified" />
         </LinearLayout>
 
         <!-- Product Header (Image hidden cleanly when unavailable) -->
@@ -126,10 +127,10 @@
                 android:id="@+id/tvProductPrice"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:textColor="#C2410C"
-                android:textSize="15sp"
+                android:textColor="#1B8A5A"
+                android:textSize="16sp"
                 android:textStyle="bold"
-                android:text="Est. launch ~₹79,900 (unverified)" />
+                android:text="₹54,999" />
 
             <TextView
                 android:id="@+id/tvProductPriceSubtext"
@@ -138,7 +139,7 @@
                 android:layout_marginTop="2dp"
                 android:textColor="@color/muted_text"
                 android:textSize="11sp"
-                android:text="Unverified AI estimate — check retailer for live price" />
+                android:text="Verified Price" />
 
             <TextView
                 android:id="@+id/tvProductRating"
@@ -161,7 +162,7 @@
             android:lineSpacingExtra="3dp"
             android:maxLines="3"
             android:ellipsize="end"
-            android:text="Users looking for a modern, reliable Apple flagship with upgraded cameras and USB-C." />
+            android:text="Verified product summary." />
 
         <!-- Key Specifications -->
         <LinearLayout
@@ -188,7 +189,7 @@
                 android:textColor="@color/ink_text"
                 android:textSize="12.5sp"
                 android:lineSpacingExtra="3dp"
-                android:text="• 6.1-inch Super Retina XDR OLED display\n• A16 Bionic chip with 5-core GPU\n• 48MP main + 12MP ultra-wide rear cameras" />
+                android:text="• Display: 6.1-inch Super Retina XDR" />
         </LinearLayout>
 
         <View
@@ -198,7 +199,7 @@
             android:layout_marginBottom="12dp"
             android:background="@color/divider_line" />
 
-        <!-- Actions -->
+        <!-- Actions: Set Alert, View Details, and Visit Retailer (when valid URL exists) -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -208,27 +209,46 @@
                 android:id="@+id/btnSetAlert"
                 style="@style/Widget.Material3.Button.OutlinedButton"
                 android:layout_width="0dp"
-                android:layout_height="42dp"
+                android:layout_height="40dp"
                 android:layout_weight="1"
-                android:layout_marginEnd="6dp"
-                android:text="Set Alert"
-                android:textSize="12.5sp"
+                android:layout_marginEnd="4dp"
+                android:text="Alert"
+                android:textSize="11.5sp"
+                android:paddingStart="8dp"
+                android:paddingEnd="8dp"
                 app:icon="@drawable/ic_nav_alerts"
-                app:iconSize="15dp"
+                app:iconSize="14dp"
                 app:strokeColor="@color/primary_blue"
                 android:textColor="@color/primary_blue" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnViewDetails"
+                style="@style/Widget.Material3.Button.TonalButton"
+                android:layout_width="0dp"
+                android:layout_height="40dp"
+                android:layout_weight="1.2"
+                android:layout_marginStart="4dp"
+                android:layout_marginEnd="4dp"
+                android:text="View Details"
+                android:textSize="11.5sp"
+                android:paddingStart="8dp"
+                android:paddingEnd="8dp"
+                app:icon="@drawable/ic_info"
+                app:iconSize="14dp" />
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/btnBuyStore"
                 style="@style/Widget.Material3.Button"
                 android:layout_width="0dp"
-                android:layout_height="42dp"
-                android:layout_weight="1"
-                android:layout_marginStart="6dp"
-                android:text="View Details"
-                android:textSize="12.5sp"
-                app:icon="@drawable/ic_info"
-                app:iconSize="15dp"
+                android:layout_height="40dp"
+                android:layout_weight="1.25"
+                android:layout_marginStart="4dp"
+                android:text="Visit Retailer"
+                android:textSize="11.5sp"
+                android:paddingStart="8dp"
+                android:paddingEnd="8dp"
+                app:icon="@drawable/ic_open_in_new"
+                app:iconSize="14dp"
                 app:iconTint="#FFFFFF"
                 app:backgroundTint="@color/primary_blue"
                 android:textColor="#FFFFFF" />

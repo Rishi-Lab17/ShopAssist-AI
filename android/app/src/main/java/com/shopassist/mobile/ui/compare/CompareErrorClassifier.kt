@@ -73,8 +73,8 @@ object CompareErrorClassifier {
 
         if (isQuotaOrRateLimit) {
             return CompareErrorUi(
-                title = "AI Usage Quota Reached",
-                message = "The backend Gemini API is configured, but its quota or rate limit was reached.\n\nPlease try again shortly or review your Gemini API plan limits.",
+                title = "Search Usage Quota Reached",
+                message = "The web search or AI provider quota/rate limit was reached.\n\nPlease try again shortly or check your provider quota settings.",
                 statusText = "Usage quota reached: $msg"
             )
         }
@@ -85,15 +85,16 @@ object CompareErrorClassifier {
                 (error.statusCode == 502 && (
                     msg.contains("unauthorized", ignoreCase = true) ||
                         msg.contains("authorize", ignoreCase = true) ||
-                        msg.contains("API key not valid", ignoreCase = true)
+                        msg.contains("API key", ignoreCase = true) ||
+                        msg.contains("invalid", ignoreCase = true)
                     ))
             )
 
         if (isInvalidKey) {
             return CompareErrorUi(
-                title = "Gemini API Key Invalid",
-                message = "The GEMINI_API_KEY configured on the backend was rejected.\n\nPlease verify GEMINI_API_KEY in the backend environment settings.",
-                statusText = "Notice: Backend Gemini API key rejected."
+                title = "Search / AI Key Invalid",
+                message = "A backend search or Gemini API key was rejected.\n\nPlease verify environment keys on the backend server.",
+                statusText = "Notice: Backend provider key rejected."
             )
         }
 

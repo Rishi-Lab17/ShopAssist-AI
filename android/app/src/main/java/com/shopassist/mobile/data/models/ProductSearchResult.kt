@@ -5,6 +5,41 @@ data class SourceLink(
     val url: String
 )
 
+data class SourceEvidence(
+    val name: String,
+    val title: String,
+    val url: String,
+    val tier: String = "web",
+    val supportedInfo: String = "General product reference",
+    val retrievedAt: String? = null
+)
+
+data class RetailerOffer(
+    val retailer: String,
+    val model: String,
+    val variant: String = "Standard",
+    val price: Double,
+    val priceDisplay: String,
+    val currency: String = "INR",
+    val discount: String? = null,
+    val availability: String? = null,
+    val productUrl: String? = null,
+    val sourceName: String? = null,
+    val sourceUrl: String? = null,
+    val retrievedAt: String? = null,
+    val verificationStatus: String = "PARTIALLY_VERIFIED"
+)
+
+data class VerifiedFact(
+    val fact: String,
+    val label: String,
+    val value: String?,
+    val status: String,
+    val sourceName: String? = null,
+    val sourceUrl: String? = null,
+    val retrievedAt: String? = null
+)
+
 data class ProductSearchResult(
     val title: String,
     val price: String,
@@ -24,7 +59,16 @@ data class ProductSearchResult(
     val priceStatus: String? = null,
     val verificationStatus: String? = null,
     val retrievedAt: String? = null,
-    val sourceUrls: List<SourceLink> = emptyList()
+    val sourceUrls: List<SourceLink> = emptyList(),
+    val sources: List<SourceEvidence> = emptyList(),
+    val retailerOffers: List<RetailerOffer> = emptyList(),
+    val verifiedFacts: List<VerifiedFact> = emptyList(),
+    val estimateBasis: String? = null,
+    val estimateReferenceDate: String? = null,
+    val estimateReasonUnverified: String? = null,
+    val currency: String = "INR",
+    val excludedResultsCount: Int = 0,
+    val excludedReasons: List<String> = emptyList()
 )
 
 data class ProductResearchResponse(
@@ -39,5 +83,8 @@ data class ProductResearchResponse(
     val retrievedAt: String?,
     val cached: Boolean,
     val sourceUrls: List<SourceLink>,
-    val items: List<ProductSearchResult>
+    val items: List<ProductSearchResult>,
+    val priceStale: Boolean = false,
+    val excludedResultsCount: Int = 0,
+    val excludedReasons: List<String> = emptyList()
 )

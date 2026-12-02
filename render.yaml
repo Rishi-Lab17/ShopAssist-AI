@@ -13,8 +13,14 @@ services:
         value: gemini-3.5-flash-lite
       - key: GEMINI_FALLBACK_MODEL
         value: gemini-3.5-flash
-      - key: GEMINI_GROUNDING_ENABLED
-        value: "false"
+      - key: SEARCH_PROVIDER
+        value: auto
+      - key: SOURCE_CACHE_TTL_SECONDS
+        value: "1800"
+      - key: RESEARCH_CACHE_TTL_SECONDS
+        value: "1800"
+      - key: STALE_PRICE_SECONDS
+        value: "900"
       - key: PRICE_CHECK_INTERVAL_HOURS
         value: "24"
       - key: DISABLE_PRICE_MONITOR

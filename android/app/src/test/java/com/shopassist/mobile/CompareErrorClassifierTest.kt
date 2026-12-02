@@ -14,24 +14,24 @@ class CompareErrorClassifierTest {
     private val prodUrl = "https://shopassist-ai-f6hl.onrender.com"
 
     @Test
-    fun `429 quota error is classified as AI Usage Quota Reached and NOT missing key`() {
+    fun `429 quota error is classified as Search Usage Quota Reached and NOT missing key`() {
         val error = ApiHttpException(
             statusCode = 429,
             errorCode = "quota_exceeded",
             providerConfigured = true,
-            message = "Gemini API quota limit reached. Please wait for quota reset or check your Gemini API plan."
+            message = "Web search quota limit reached."
         )
 
         val ui = CompareErrorClassifier.classify(error, prodUrl, isEmulator = false)
 
-        assertEquals("AI Usage Quota Reached", ui.title)
+        assertEquals("Search Usage Quota Reached", ui.title)
         assertFalse(ui.title.contains("Key Required"))
         assertFalse(ui.statusText.contains("not configured"))
         assertTrue(ui.message.contains("quota", ignoreCase = true))
     }
 
     @Test
-    fun `429 rate_limited error is classified as AI Usage Quota Reached`() {
+    fun `429 rate_limited error is classified as Search Usage Quota Reached`() {
         val error = ApiHttpException(
             statusCode = 429,
             errorCode = "rate_limited",
@@ -41,7 +41,7 @@ class CompareErrorClassifierTest {
 
         val ui = CompareErrorClassifier.classify(error, prodUrl, isEmulator = false)
 
-        assertEquals("AI Usage Quota Reached", ui.title)
+        assertEquals("Search Usage Quota Reached", ui.title)
         assertFalse(ui.statusText.contains("not configured"))
     }
 
@@ -82,17 +82,17 @@ class CompareErrorClassifierTest {
     }
 
     @Test
-    fun `502 invalid_api_key is classified as Gemini API Key Invalid`() {
+    fun `502 invalid_api_key is classified as Search or AI Key Invalid`() {
         val error = ApiHttpException(
             statusCode = 502,
             errorCode = "invalid_api_key",
             providerConfigured = true,
-            message = "Gemini could not authorize this request. Check that GEMINI_API_KEY is active and valid."
+            message = "Provider API key is invalid or unauthorized."
         )
 
         val ui = CompareErrorClassifier.classify(error, prodUrl, isEmulator = false)
 
-        assertEquals("Gemini API Key Invalid", ui.title)
+        assertEquals("Search / AI Key Invalid", ui.title)
         assertFalse(ui.statusText.contains("not configured"))
     }
 

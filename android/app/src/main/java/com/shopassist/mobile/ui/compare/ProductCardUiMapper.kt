@@ -1,13 +1,16 @@
 package com.shopassist.mobile.ui.compare
 
+import com.shopassist.mobile.UrlValidator
 import com.shopassist.mobile.data.models.ProductResearchResponse
 import com.shopassist.mobile.data.models.ProductSearchResult
 import java.util.Locale
 
 enum class VerificationStyle {
     VERIFIED,
-    GROUNDED_NO_PRICE,
-    UNVERIFIED_ESTIMATE
+    PARTIALLY_VERIFIED,
+    UNVERIFIED,
+    CONFLICTING,
+    UNAVAILABLE
 }
 
 enum class PriceStyle {
@@ -31,7 +34,7 @@ data class ProductCardUiState(
     val specsLines: List<String>,
     val specsFormattedText: String?,
     val showImage: Boolean,
-    val primaryActionText: String,
+    val showVisitRetailer: Boolean,
     val hasDirectUrl: Boolean
 )
 
@@ -41,55 +44,63 @@ object CompareStatusFormatter {
         val cleanQuery = query.trim()
         val count = response.items.size
         if (count == 0) {
-            return "No research results found for \"$cleanQuery\". Try a broader product name."
+            return "No verified results found for \"$cleanQuery\". Try a broader product name."
         }
-        return if (response.groundingUsed) {
-            if (count == 1) {
-                "Found 1 verified grounded result for \"$cleanQuery\"."
-            } else {
-                "Found $count verified grounded results for \"$cleanQuery\"."
-            }
+        val staleTag = if (response.priceStale) " • Stale cache (tap Refresh for live check)" else ""
+        val excludedTag = if (response.excludedResultsCount > 0) {
+            " • ${response.excludedResultsCount} irrelevant filtered"
         } else {
-            if (count == 1) {
-                "Found 1 AI research result for \"$cleanQuery\"."
-            } else {
-                "Found $count AI research results for \"$cleanQuery\"."
-            }
+            ""
         }
+        val base = if (response.groundingUsed) {
+            val noun = if (count == 1) "verified research result" else "verified research results"
+            "Found $count $noun via ${response.provider} for \"$cleanQuery\"."
+        } else {
+            val noun = if (count == 1) "unverified result" else "unverified results"
+            "Found $count $noun for \"$cleanQuery\" (no web sources retrieved)."
+        }
+        return "$base$excludedTag$staleTag"
     }
 }
 
 object ProductCardUiMapper {
 
+    fun formatVerificationLabel(status: String?): Pair<String, VerificationStyle> {
+        return when (status?.trim()?.uppercase(Locale.US)) {
+            "VERIFIED", "VERIFIED_GROUNDED" -> "Verified" to VerificationStyle.VERIFIED
+            "PARTIALLY_VERIFIED", "GROUNDED_WITHOUT_PRICE" -> "Partially Verified" to VerificationStyle.PARTIALLY_VERIFIED
+            "CONFLICTING" -> "Conflicting" to VerificationStyle.CONFLICTING
+            "UNAVAILABLE" -> "Unavailable" to VerificationStyle.UNAVAILABLE
+            "UNVERIFIED", "AI_ESTIMATE_UNVERIFIED", null, "" -> "Unverified" to VerificationStyle.UNVERIFIED
+            else -> "Unverified" to VerificationStyle.UNVERIFIED
+        }
+    }
+
+    fun isSafeHttpUrl(url: String?): Boolean {
+        if (url.isNullOrBlank()) return false
+        val trimmed = url.trim()
+        return (trimmed.startsWith("https://", ignoreCase = true) ||
+            trimmed.startsWith("http://", ignoreCase = true)) &&
+            UrlValidator.isValidHttpUrl(trimmed)
+    }
+
     fun map(product: ProductSearchResult): ProductCardUiState {
-        val hasDirectUrl = !product.productUrl.isNullOrBlank()
-        val isVerifiedGrounded = product.verificationStatus == "verified_grounded"
-        val isGroundedNoPrice = product.verificationStatus == "grounded_without_price"
+        val hasDirectUrl = isSafeHttpUrl(product.productUrl)
+        val hasVerifiedOffer = product.retailerOffers.isNotEmpty() || product.priceStatus == "verified_from_source"
+
+        val (verificationBadgeText, verificationStyle) = formatVerificationLabel(product.verificationStatus)
 
         val sourceBadgeText = when {
-            isVerifiedGrounded || isGroundedNoPrice -> {
-                product.store.trim().takeIf { it.isNotBlank() } ?: "Verified Source"
-            }
+            hasVerifiedOffer && product.store.isNotBlank() -> product.store.trim()
             product.store.contains("filter", ignoreCase = true) -> {
                 val filteredStore = product.store.substringAfter("(")
                     .substringBefore(" filter")
                     .trim()
-                if (filteredStore.isNotBlank()) "AI Research • $filteredStore" else "AI Research"
+                if (filteredStore.isNotBlank()) filteredStore else "No verified retailer"
             }
-            hasDirectUrl && product.store.isNotBlank() &&
-                !product.store.contains("AI Research", ignoreCase = true) -> {
-                product.store.trim()
-            }
-            else -> "AI Research"
-        }
-
-        val (verificationBadgeText, verificationStyle) = when {
-            isVerifiedGrounded -> "Verified Source" to VerificationStyle.VERIFIED
-            isGroundedNoPrice -> "Grounded Source" to VerificationStyle.GROUNDED_NO_PRICE
-            hasDirectUrl && product.priceStatus == "verified_from_source" -> {
-                "Verified Source" to VerificationStyle.VERIFIED
-            }
-            else -> "Unverified Estimate" to VerificationStyle.UNVERIFIED_ESTIMATE
+            product.sources.isNotEmpty() -> product.sources.first().name
+            product.store.isNotBlank() -> product.store.trim()
+            else -> "No verified retailer"
         }
 
         val brandPart = product.brand?.trim()?.takeIf { it.isNotBlank() }
@@ -109,27 +120,42 @@ object ProductCardUiMapper {
         }
 
         val rawPrice = product.price.trim()
+        val isNotAnnounced = rawPrice.equals("Price not officially announced", ignoreCase = true)
         val isMissingPrice = rawPrice.isEmpty() ||
             rawPrice.equals("null", ignoreCase = true) ||
             rawPrice.equals("Live price unavailable", ignoreCase = true) ||
             rawPrice.equals("Price unavailable", ignoreCase = true) ||
             rawPrice.equals("Live price not in retrieved sources", ignoreCase = true) ||
+            isNotAnnounced ||
             product.priceStatus == "unavailable"
 
-        val isVerifiedPrice = product.priceStatus == "verified_from_source" ||
-            (product.priceStatus == null && hasDirectUrl && isVerifiedGrounded)
+        val isVerifiedPrice = product.priceStatus == "verified_from_source" && hasDirectUrl
+
+        val shortTime = product.retrievedAt?.takeIf { it.isNotBlank() }
+            ?.replace("T", " ")
+            ?.substringBefore("+")
+            ?.substringBefore(".")
 
         val (priceText, priceSubtext, priceStyle) = when {
-            isMissingPrice -> Triple(
-                "Live price unavailable",
-                "Live retailer pricing unavailable in AI research mode",
+            isNotAnnounced -> Triple(
+                "Price not officially announced",
+                "Product is unreleased or unannounced — no verified retailer price",
                 PriceStyle.UNAVAILABLE
             )
-            isVerifiedPrice -> Triple(
-                rawPrice,
-                "Verified from retrieved source",
-                PriceStyle.VERIFIED
+            isMissingPrice -> Triple(
+                "Live price unavailable",
+                "No reliable live retailer price was retrieved from sources",
+                PriceStyle.UNAVAILABLE
             )
+            isVerifiedPrice -> {
+                val offerCount = product.retailerOffers.size
+                val sub = buildString {
+                    append("Verified Price")
+                    if (offerCount > 1) append(" ($offerCount offers)")
+                    if (shortTime != null) append(" • $shortTime UTC")
+                }
+                Triple(rawPrice, sub, PriceStyle.VERIFIED)
+            }
             else -> {
                 val alreadyLabeledEstimate = rawPrice.contains("est", ignoreCase = true) ||
                     rawPrice.contains("unverified", ignoreCase = true) ||
@@ -137,13 +163,18 @@ object ProductCardUiMapper {
                 val safeEstimateText = if (alreadyLabeledEstimate) {
                     rawPrice
                 } else {
-                    "$rawPrice (AI Estimate)"
+                    "Est. $rawPrice (Unverified Estimate)"
                 }
-                Triple(
-                    safeEstimateText,
-                    "Unverified AI estimate — check retailer for live price",
-                    PriceStyle.AI_ESTIMATE
-                )
+                val basisNote = buildString {
+                    append("Unverified Estimate")
+                    if (!product.estimateBasis.isNullOrBlank()) {
+                        append(" • Basis: ").append(product.estimateBasis)
+                    }
+                    if (!product.estimateReferenceDate.isNullOrBlank()) {
+                        append(" (").append(product.estimateReferenceDate).append(")")
+                    }
+                }
+                Triple(safeEstimateText, basisNote, PriceStyle.AI_ESTIMATE)
             }
         }
 
@@ -152,7 +183,7 @@ object ProductCardUiMapper {
             buildString {
                 append("★ ").append(String.format(Locale.US, "%.1f", product.rating))
                 if (product.reviews != null && product.reviews > 0) {
-                    append(" (").append(product.reviews).append(")")
+                    append(" (").append(product.reviews).append(" reviews)")
                 }
             }
         } else {
@@ -163,7 +194,7 @@ object ProductCardUiMapper {
             .map { it.trim() }
             .filter { it.isNotEmpty() }
             .distinct()
-            .take(3)
+            .take(4)
 
         val specsFormattedText = if (cleanSpecs.isNotEmpty()) {
             cleanSpecs.joinToString("\n") { "• $it" }
@@ -178,11 +209,7 @@ object ProductCardUiMapper {
                 null
             }
 
-        val showImage = !product.thumbnail.isNullOrBlank() &&
-            (product.thumbnail.trim().startsWith("https://", ignoreCase = true) ||
-                product.thumbnail.trim().startsWith("http://", ignoreCase = true))
-
-        val primaryActionText = if (hasDirectUrl) "Visit Source" else "View Details"
+        val showImage = isSafeHttpUrl(product.thumbnail)
 
         return ProductCardUiState(
             sourceBadgeText = sourceBadgeText,
@@ -199,8 +226,110 @@ object ProductCardUiMapper {
             specsLines = cleanSpecs,
             specsFormattedText = specsFormattedText,
             showImage = showImage,
-            primaryActionText = primaryActionText,
+            showVisitRetailer = hasDirectUrl,
             hasDirectUrl = hasDirectUrl
         )
+    }
+}
+
+object ProductDetailsFormatter {
+
+    fun formatDetailsBody(
+        product: ProductSearchResult,
+        comparisonSummary: String = "",
+        disclaimer: String = ""
+    ): String {
+        val ui = ProductCardUiMapper.map(product)
+        return buildString {
+            if (!product.brand.isNullOrBlank() || !product.model.isNullOrBlank()) {
+                append("Brand & Model: ${listOfNotNull(product.brand, product.model).joinToString(" • ")}\n")
+            }
+            if (!product.category.isNullOrBlank()) {
+                append("Category: ${product.category}\n")
+            }
+            append("Overall Verification: ${ui.verificationBadgeText}\n")
+            append("Price: ${ui.priceText} (${ui.priceSubtext})\n")
+
+            if (product.priceStatus == "ai_estimate") {
+                if (!product.estimateBasis.isNullOrBlank()) {
+                    append("Estimate Basis: ${product.estimateBasis}\n")
+                }
+                if (!product.estimateReferenceDate.isNullOrBlank()) {
+                    append("Reference Date: ${product.estimateReferenceDate}\n")
+                }
+                if (!product.estimateReasonUnverified.isNullOrBlank()) {
+                    append("Why Unverified: ${product.estimateReasonUnverified}\n")
+                }
+            }
+            if (!product.retrievedAt.isNullOrBlank()) {
+                append("Retrieved At: ${product.retrievedAt}\n")
+            }
+
+            if (product.retailerOffers.isNotEmpty()) {
+                append("\nRETAILER PRICE COMPARISON (${product.retailerOffers.size})\n")
+                product.retailerOffers.forEach { offer ->
+                    val discountStr = offer.discount?.let { " • $it" } ?: ""
+                    val variantStr = offer.variant.takeIf { it.isNotBlank() && it != "Standard" }?.let { " ($it)" } ?: ""
+                    val (statusLabel, _) = ProductCardUiMapper.formatVerificationLabel(offer.verificationStatus)
+                    append("• ${offer.retailer}$variantStr: ${offer.priceDisplay}$discountStr [$statusLabel]\n")
+                    if (!offer.retrievedAt.isNullOrBlank()) {
+                        append("  Checked: ${offer.retrievedAt}\n")
+                    }
+                }
+            }
+
+            if (product.verifiedFacts.isNotEmpty()) {
+                append("\nFACT-LEVEL VERIFICATION\n")
+                product.verifiedFacts.forEach { fact ->
+                    val (statusLabel, _) = ProductCardUiMapper.formatVerificationLabel(fact.status)
+                    val valDisplay = fact.value?.takeIf { it.isNotBlank() } ?: "Unavailable"
+                    val srcInfo = fact.sourceName?.let { " • Source: $it" } ?: ""
+                    append("• ${fact.label}: $valDisplay [$statusLabel]$srcInfo\n")
+                }
+            } else if (product.specs.isNotEmpty()) {
+                append("\nSPECIFICATIONS\n")
+                product.specs.forEach { append("• $it\n") }
+            }
+
+            if (product.pros.isNotEmpty()) {
+                append("\nSTRENGTHS\n")
+                product.pros.forEach { append("+ $it\n") }
+            }
+            if (product.cons.isNotEmpty()) {
+                append("\nTRADE-OFFS\n")
+                product.cons.forEach { append("- $it\n") }
+            }
+            if (!product.bestFor.isNullOrBlank()) {
+                append("\nBest For: ${product.bestFor}\n")
+            }
+            if (comparisonSummary.isNotBlank()) {
+                append("\nCOMPARISON / VERDICT\n$comparisonSummary\n")
+            }
+
+            append("\nSOURCES\n")
+            if (product.sources.isNotEmpty()) {
+                product.sources.forEach { src ->
+                    append("• ${src.name}\n")
+                    append("  URL: ${src.url}\n")
+                    append("  Supports: ${src.supportedInfo}\n")
+                    if (!src.retrievedAt.isNullOrBlank()) {
+                        append("  Retrieved: ${src.retrievedAt}\n")
+                    }
+                }
+            } else if (product.sourceUrls.isNotEmpty()) {
+                product.sourceUrls.forEach { src ->
+                    append("• ${src.title}: ${src.url}\n")
+                }
+            } else {
+                append("No retrieved web sources available.\n")
+            }
+
+            if (product.excludedResultsCount > 0) {
+                append("\nFiltered Out (${product.excludedResultsCount} irrelevant/mismatched results)\n")
+            }
+            if (disclaimer.isNotBlank()) {
+                append("\nNote: $disclaimer")
+            }
+        }.trim()
     }
 }

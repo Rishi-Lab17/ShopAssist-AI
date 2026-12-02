@@ -47,6 +47,8 @@ import com.shopassist.mobile.ui.chat.ChatAdapter
 import com.shopassist.mobile.ui.compare.CompareErrorClassifier
 import com.shopassist.mobile.ui.compare.CompareStatusFormatter
 import com.shopassist.mobile.ui.compare.ProductAdapter
+import com.shopassist.mobile.ui.compare.ProductCardUiMapper
+import com.shopassist.mobile.ui.compare.ProductDetailsFormatter
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -278,7 +280,7 @@ class MainActivity : AppCompatActivity() {
                     SCREEN_ALERTS -> loadPriceAlerts(silent = false)
                     SCREEN_COMPARE -> {
                         if (etCompareQuery.text.isNotBlank()) {
-                            performProductSearch()
+                            performProductSearch(forceRefresh = true)
                         }
                     }
                 }
@@ -445,9 +447,10 @@ class MainActivity : AppCompatActivity() {
         productAdapter = ProductAdapter(
             scope = lifecycleScope,
             onVisitStoreClick = { product ->
-                if (!product.productUrl.isNullOrBlank()) {
+                val url = product.productUrl
+                if (ProductCardUiMapper.isSafeHttpUrl(url) && !url.isNullOrBlank()) {
                     try {
-                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(product.productUrl))
+                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
                         startActivity(intent)
                     } catch (e: Exception) {
                         Toast.makeText(this, "Could not open browser: ${e.message}", Toast.LENGTH_SHORT).show()
@@ -490,7 +493,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         btnCompareRetry.setOnClickListener {
-            performProductSearch()
+            performProductSearch(forceRefresh = true)
         }
 
         btnCompareConfigure.setOnClickListener {
@@ -521,7 +524,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun performProductSearch() {
+    private fun performProductSearch(forceRefresh: Boolean = false) {
         val query = etCompareQuery.text.toString().trim()
         if (query.isEmpty()) {
             Toast.makeText(this, "Please enter a product name to search.", Toast.LENGTH_SHORT).show()
@@ -533,11 +536,15 @@ class MainActivity : AppCompatActivity() {
         llCompareEmptyState.visibility = View.GONE
         llCompareErrorState.visibility = View.GONE
         cardCompareSummary.visibility = View.GONE
-        tvCompareStatus.text = "Researching \"$query\" with Gemini AI..."
+        tvCompareStatus.text = if (forceRefresh) {
+            "Rechecking live sources for \"$query\"..."
+        } else {
+            "Verifying \"$query\" across web sources..."
+        }
 
         lifecycleScope.launch {
             try {
-                val result = repository.researchProducts(query, selectedStore)
+                val result = repository.researchProducts(query, selectedStore, refresh = forceRefresh)
                 result.onSuccess { res ->
                     lastResearchSummary = res.comparisonSummary
                     lastResearchDisclaimer = res.disclaimer
@@ -587,62 +594,25 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showProductResearchDetailsDialog(product: ProductSearchResult) {
-        val body = buildString {
-            if (!product.brand.isNullOrBlank() || !product.model.isNullOrBlank()) {
-                append("Brand / Model: ${listOfNotNull(product.brand, product.model).joinToString(" ")}\n")
-            }
-            if (!product.category.isNullOrBlank()) {
-                append("Category: ${product.category}\n")
-            }
-            append("Price Info: ${product.price}\n")
-            val verificationDesc = when (product.verificationStatus) {
-                "verified_grounded" -> "Verified from retrieved Google Search source"
-                "grounded_without_price" -> "Grounded source found (no live price extracted)"
-                else -> "Unverified AI estimate (live Google Search grounding unavailable)"
-            }
-            append("Verification: $verificationDesc\n")
-            if (!product.retrievedAt.isNullOrBlank()) {
-                append("Retrieved: ${product.retrievedAt}\n")
-            }
-            if (product.specs.isNotEmpty()) {
-                append("\nSpecifications:\n")
-                product.specs.forEach { append("• $it\n") }
-            }
-            if (product.pros.isNotEmpty()) {
-                append("\nStrengths:\n")
-                product.pros.forEach { append("+ $it\n") }
-            }
-            if (product.cons.isNotEmpty()) {
-                append("\nTrade-offs:\n")
-                product.cons.forEach { append("- $it\n") }
-            }
-            if (!product.bestFor.isNullOrBlank()) {
-                append("\nBest For: ${product.bestFor}\n")
-            }
-            if (lastResearchSummary.isNotBlank()) {
-                append("\nComparison / Verdict:\n$lastResearchSummary\n")
-            }
-            if (product.sourceUrls.isNotEmpty()) {
-                append("\nSources:\n")
-                product.sourceUrls.forEach { append("• ${it.title}: ${it.url}\n") }
-            } else {
-                append("\nSources: None (live web grounding unavailable on free tier)\n")
-            }
-            if (lastResearchDisclaimer.isNotBlank()) {
-                append("\nNote: $lastResearchDisclaimer")
-            }
-        }
+        val body = ProductDetailsFormatter.formatDetailsBody(
+            product = product,
+            comparisonSummary = lastResearchSummary,
+            disclaimer = lastResearchDisclaimer
+        )
 
         val builder = AlertDialog.Builder(this)
             .setTitle(product.title)
-            .setMessage(body.trim())
+            .setMessage(body)
             .setPositiveButton("Close", null)
 
-        val firstUrl = product.sourceUrls.firstOrNull()?.url
-        if (!firstUrl.isNullOrBlank()) {
+        val firstSafeUrl = product.sources.firstOrNull { ProductCardUiMapper.isSafeHttpUrl(it.url) }?.url
+            ?: product.sourceUrls.firstOrNull { ProductCardUiMapper.isSafeHttpUrl(it.url) }?.url
+            ?: product.productUrl?.takeIf { ProductCardUiMapper.isSafeHttpUrl(it) }
+
+        if (!firstSafeUrl.isNullOrBlank()) {
             builder.setNeutralButton("Open Source") { _, _ ->
                 try {
-                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(firstUrl)))
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(firstSafeUrl)))
                 } catch (e: Exception) {
                     Toast.makeText(this, "Could not open source link: ${e.message}", Toast.LENGTH_SHORT).show()
                 }

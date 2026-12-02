@@ -32,9 +32,9 @@ class ProductAdapter(
         val product = products[position]
         val ui = ProductCardUiMapper.map(product)
 
-        // Source badge (e.g. "AI Research" or verified retailer name)
+        // Retailer / Source badge
         holder.tvStore.text = ui.sourceBadgeText
-        if (ui.verificationStyle == VerificationStyle.VERIFIED) {
+        if (ui.priceStyle == PriceStyle.VERIFIED) {
             holder.tvStore.setBackgroundResource(R.drawable.bg_badge_green)
             holder.tvStore.setTextColor(Color.parseColor("#1B8A5A"))
         } else {
@@ -42,20 +42,28 @@ class ProductAdapter(
             holder.tvStore.setTextColor(Color.parseColor("#315EEA"))
         }
 
-        // Verification badge (separate from source badge)
+        // Verification badge (supports all 5 required verification states)
         holder.tvVerificationBadge.text = ui.verificationBadgeText
         when (ui.verificationStyle) {
             VerificationStyle.VERIFIED -> {
                 holder.tvVerificationBadge.setBackgroundResource(R.drawable.bg_badge_green)
                 holder.tvVerificationBadge.setTextColor(Color.parseColor("#1B8A5A"))
             }
-            VerificationStyle.GROUNDED_NO_PRICE -> {
+            VerificationStyle.PARTIALLY_VERIFIED -> {
                 holder.tvVerificationBadge.setBackgroundResource(R.drawable.bg_badge_blue)
                 holder.tvVerificationBadge.setTextColor(Color.parseColor("#315EEA"))
             }
-            VerificationStyle.UNVERIFIED_ESTIMATE -> {
+            VerificationStyle.UNVERIFIED -> {
                 holder.tvVerificationBadge.setBackgroundResource(R.drawable.bg_badge_amber)
                 holder.tvVerificationBadge.setTextColor(Color.parseColor("#B45309"))
+            }
+            VerificationStyle.CONFLICTING -> {
+                holder.tvVerificationBadge.setBackgroundResource(R.drawable.bg_badge_red)
+                holder.tvVerificationBadge.setTextColor(Color.parseColor("#B91C1C"))
+            }
+            VerificationStyle.UNAVAILABLE -> {
+                holder.tvVerificationBadge.setBackgroundResource(R.drawable.bg_badge_neutral)
+                holder.tvVerificationBadge.setTextColor(Color.parseColor("#475569"))
             }
         }
 
@@ -79,7 +87,7 @@ class ProductAdapter(
         // Product Title
         holder.tvTitle.text = ui.title
 
-        // Price & helper note
+        // Price & status helper note
         holder.tvPrice.text = ui.priceText
         holder.tvPriceSubtext.text = ui.priceSubtext
         when (ui.priceStyle) {
@@ -114,7 +122,7 @@ class ProductAdapter(
             holder.tvDescription.visibility = View.GONE
         }
 
-        // Key Specifications (2-3 bullets)
+        // Key Specifications
         if (ui.specsFormattedText != null) {
             holder.llSpecsSection.visibility = View.VISIBLE
             holder.tvSpecs.text = ui.specsFormattedText
@@ -123,15 +131,20 @@ class ProductAdapter(
         }
 
         // Action buttons & card tap
-        holder.btnBuy.text = ui.primaryActionText
-        holder.btnBuy.setIconResource(
-            if (ui.hasDirectUrl) R.drawable.ic_open_in_new else R.drawable.ic_info
-        )
-        holder.btnBuy.setOnClickListener {
-            onVisitStoreClick(product)
-        }
         holder.btnAlert.setOnClickListener {
             onSetAlertClick(product)
+        }
+        holder.btnViewDetails.setOnClickListener {
+            onDetailsClick(product)
+        }
+        if (ui.showVisitRetailer) {
+            holder.btnBuy.visibility = View.VISIBLE
+            holder.btnBuy.setOnClickListener {
+                onVisitStoreClick(product)
+            }
+        } else {
+            holder.btnBuy.visibility = View.GONE
+            holder.btnBuy.setOnClickListener(null)
         }
         holder.itemView.setOnClickListener {
             onDetailsClick(product)
@@ -158,6 +171,7 @@ class ProductAdapter(
         val llSpecsSection: LinearLayout = itemView.findViewById(R.id.llProductSpecsSection)
         val tvSpecs: TextView = itemView.findViewById(R.id.tvProductSpecs)
         val btnAlert: MaterialButton = itemView.findViewById(R.id.btnSetAlert)
+        val btnViewDetails: MaterialButton = itemView.findViewById(R.id.btnViewDetails)
         val btnBuy: MaterialButton = itemView.findViewById(R.id.btnBuyStore)
     }
 }

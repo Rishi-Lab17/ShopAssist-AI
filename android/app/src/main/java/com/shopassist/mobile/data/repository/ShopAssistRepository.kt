@@ -60,8 +60,8 @@ class ShopAssistRepository(context: Context) {
         return ShopAssistApiClient.searchProducts(serverUrl, query, store)
     }
 
-    suspend fun researchProducts(query: String, store: String? = null): Result<ProductResearchResponse> {
-        return ShopAssistApiClient.researchProducts(serverUrl, query, store)
+    suspend fun researchProducts(query: String, store: String? = null, refresh: Boolean = false): Result<ProductResearchResponse> {
+        return ShopAssistApiClient.researchProducts(serverUrl, query, store, refresh)
     }
 
     suspend fun getPriceAlerts(email: String? = null): Result<List<PriceAlertItem>> {

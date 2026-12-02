@@ -1,12 +1,16 @@
 package com.shopassist.mobile.data.api
 
+import com.shopassist.mobile.UrlValidator
 import com.shopassist.mobile.data.models.ChatMessage
 import com.shopassist.mobile.data.models.MessageSender
 import com.shopassist.mobile.data.models.PriceAlertItem
 import com.shopassist.mobile.data.models.ProductResearchResponse
 import com.shopassist.mobile.data.models.ProductSearchResult
+import com.shopassist.mobile.data.models.RetailerOffer
 import com.shopassist.mobile.data.models.ServerHealth
+import com.shopassist.mobile.data.models.SourceEvidence
 import com.shopassist.mobile.data.models.SourceLink
+import com.shopassist.mobile.data.models.VerifiedFact
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -39,6 +43,17 @@ object ShopAssistApiClient {
         if (!has(key) || isNull(key)) return default
         val v = optString(key).trim()
         return if (v.isEmpty() || v.equals("null", ignoreCase = true)) default else v
+    }
+
+    private fun JSONObject.optSafeHttpUrl(key: String): String? {
+        val raw = optSafeString(key) ?: return null
+        return if ((raw.startsWith("http://", ignoreCase = true) || raw.startsWith("https://", ignoreCase = true)) &&
+            UrlValidator.isValidHttpUrl(raw)
+        ) {
+            raw
+        } else {
+            null
+        }
     }
 
     private fun parseApiHttpException(code: Int, errorText: String): ApiHttpException {
@@ -85,7 +100,7 @@ object ShopAssistApiClient {
             currentPrice = currentPrice,
             currentSource = obj.optSafeString("current_source"),
             currentTitle = obj.optSafeString("current_title"),
-            productUrl = obj.optSafeString("product_url"),
+            productUrl = obj.optSafeHttpUrl("product_url"),
             status = obj.optSafeString("status") ?: "waiting",
             lastChecked = obj.optSafeString("last_checked"),
             nextCheck = obj.optSafeString("next_check"),
@@ -119,15 +134,17 @@ object ShopAssistApiClient {
                     geminiConfigured = geminiConfigured,
                     geminiModel = json.optSafeString("gemini_model") ?: "gemini-3.5-flash-lite",
                     serpapiConfigured = json.optBoolean(
-                        "searchapi_configured",
-                        json.optBoolean("serpapi_configured", researchConfigured)
+                        "verification_engine_enabled",
+                        json.optBoolean("research_configured", researchConfigured)
                     ),
                     checkIntervalHours = json.optInt("check_interval_hours", 24),
                     maxAlertsPerEmail = json.optInt("max_price_alerts", json.optInt("max_alerts_per_email", 7)),
                     serverTime = json.optSafeString("server_time") ?: "",
                     researchConfigured = researchConfigured,
                     groundingEnabled = groundingEnabled,
-                    provider = json.optSafeString("provider") ?: "gemini"
+                    provider = json.optSafeString("search_provider")
+                        ?: json.optSafeString("provider")
+                        ?: "gemini"
                 )
                 Result.success(health)
             } else {
@@ -159,7 +176,6 @@ object ShopAssistApiClient {
                 put("message", message)
                 if (history.isNotEmpty()) {
                     val historyArray = JSONArray()
-                    // Send up to 8 recent non-error, non-typing messages for context
                     history.filter { !it.isError && !it.isTyping }.takeLast(8).forEach { msg ->
                         val item = JSONObject().apply {
                             put("role", if (msg.sender == MessageSender.USER) "user" else "assistant")
@@ -212,9 +228,81 @@ object ShopAssistApiClient {
         val list = ArrayList<SourceLink>(length())
         for (i in 0 until length()) {
             val obj = optJSONObject(i) ?: continue
-            val url = obj.optSafeString("url") ?: continue
+            val url = obj.optSafeHttpUrl("url") ?: continue
             val title = obj.optSafeString("title") ?: url
             list.add(SourceLink(title = title, url = url))
+        }
+        return list
+    }
+
+    private fun JSONArray?.toSourceEvidenceList(): List<SourceEvidence> {
+        if (this == null) return emptyList()
+        val list = ArrayList<SourceEvidence>(length())
+        for (i in 0 until length()) {
+            val obj = optJSONObject(i) ?: continue
+            val url = obj.optSafeHttpUrl("url") ?: continue
+            val name = obj.optSafeString("name") ?: obj.optSafeString("title") ?: "Web Source"
+            list.add(
+                SourceEvidence(
+                    name = name,
+                    title = obj.optSafeString("title") ?: name,
+                    url = url,
+                    tier = obj.optSafeString("tier") ?: "web",
+                    supportedInfo = obj.optSafeString("supported_info") ?: "General product reference",
+                    retrievedAt = obj.optSafeString("retrieved_at")
+                )
+            )
+        }
+        return list
+    }
+
+    private fun JSONArray?.toRetailerOffers(): List<RetailerOffer> {
+        if (this == null) return emptyList()
+        val list = ArrayList<RetailerOffer>(length())
+        for (i in 0 until length()) {
+            val obj = optJSONObject(i) ?: continue
+            val priceVal = obj.optDouble("price", Double.NaN)
+            if (priceVal.isNaN() || priceVal <= 0.0) continue
+            list.add(
+                RetailerOffer(
+                    retailer = obj.optSafeString("retailer") ?: "Online Store",
+                    model = obj.optSafeString("model") ?: "Matched Product",
+                    variant = obj.optSafeString("variant") ?: "Standard",
+                    price = priceVal,
+                    priceDisplay = obj.optSafeString("price_display")
+                        ?: String.format(Locale("en", "IN"), "₹%,.0f", priceVal),
+                    currency = obj.optSafeString("currency") ?: "INR",
+                    discount = obj.optSafeString("discount"),
+                    availability = obj.optSafeString("availability"),
+                    productUrl = obj.optSafeHttpUrl("product_url"),
+                    sourceName = obj.optSafeString("source_name"),
+                    sourceUrl = obj.optSafeHttpUrl("source_url"),
+                    retrievedAt = obj.optSafeString("retrieved_at"),
+                    verificationStatus = obj.optSafeString("verification_status") ?: "PARTIALLY_VERIFIED"
+                )
+            )
+        }
+        return list
+    }
+
+    private fun JSONArray?.toVerifiedFacts(): List<VerifiedFact> {
+        if (this == null) return emptyList()
+        val list = ArrayList<VerifiedFact>(length())
+        for (i in 0 until length()) {
+            val obj = optJSONObject(i) ?: continue
+            val key = obj.optSafeString("fact") ?: continue
+            val label = obj.optSafeString("label") ?: key
+            list.add(
+                VerifiedFact(
+                    fact = key,
+                    label = label,
+                    value = obj.optSafeString("value"),
+                    status = obj.optSafeString("status") ?: "UNAVAILABLE",
+                    sourceName = obj.optSafeString("source_name"),
+                    sourceUrl = obj.optSafeHttpUrl("source_url"),
+                    retrievedAt = obj.optSafeString("retrieved_at")
+                )
+            )
         }
         return list
     }
@@ -228,7 +316,8 @@ object ShopAssistApiClient {
     suspend fun researchProducts(
         serverUrl: String,
         query: String,
-        store: String? = null
+        store: String? = null,
+        refresh: Boolean = false
     ): Result<ProductResearchResponse> = withContext(Dispatchers.IO) {
         try {
             val encodedQ = URLEncoder.encode(query.trim(), "UTF-8")
@@ -237,7 +326,8 @@ object ShopAssistApiClient {
             } else {
                 ""
             }
-            val endpoint = "${normalizeBaseUrl(serverUrl)}/api/search-products?q=$encodedQ$storeParam"
+            val refreshParam = if (refresh) "&refresh=true" else ""
+            val endpoint = "${normalizeBaseUrl(serverUrl)}/api/search-products?q=$encodedQ$storeParam$refreshParam"
 
             val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
@@ -272,15 +362,15 @@ object ShopAssistApiClient {
 
                     val storeName = obj.optSafeString("store")
                         ?: obj.optSafeString("source")
-                        ?: "AI Research"
+                        ?: "No verified retailer"
 
                     list.add(
                         ProductSearchResult(
                             title = obj.optSafeString("title") ?: "Untitled Product",
                             price = formattedPrice,
                             store = storeName,
-                            thumbnail = obj.optSafeString("thumbnail"),
-                            productUrl = obj.optSafeString("product_url"),
+                            thumbnail = obj.optSafeHttpUrl("thumbnail"),
+                            productUrl = obj.optSafeHttpUrl("product_url"),
                             rating = if (obj.has("rating") && !obj.isNull("rating")) obj.optDouble("rating") else null,
                             reviews = if (obj.has("reviews") && !obj.isNull("reviews")) obj.optInt("reviews") else null,
                             delivery = obj.optSafeString("delivery"),
@@ -294,7 +384,16 @@ object ShopAssistApiClient {
                             priceStatus = obj.optSafeString("price_status"),
                             verificationStatus = obj.optSafeString("verification_status"),
                             retrievedAt = obj.optSafeString("retrieved_at") ?: json.optSafeString("retrieved_at"),
-                            sourceUrls = obj.optJSONArray("source_urls").toSourceLinks()
+                            sourceUrls = obj.optJSONArray("source_urls").toSourceLinks(),
+                            sources = obj.optJSONArray("sources").toSourceEvidenceList(),
+                            retailerOffers = obj.optJSONArray("retailer_offers").toRetailerOffers(),
+                            verifiedFacts = obj.optJSONArray("verified_facts").toVerifiedFacts(),
+                            estimateBasis = obj.optSafeString("estimate_basis"),
+                            estimateReferenceDate = obj.optSafeString("estimate_reference_date"),
+                            estimateReasonUnverified = obj.optSafeString("estimate_reason_unverified"),
+                            currency = obj.optSafeString("currency") ?: "INR",
+                            excludedResultsCount = obj.optInt("excluded_results_count", 0),
+                            excludedReasons = obj.optJSONArray("excluded_reasons").toStringList()
                         )
                     )
                 }
@@ -302,16 +401,21 @@ object ShopAssistApiClient {
                     ProductResearchResponse(
                         query = json.optSafeString("query") ?: query.trim(),
                         queryType = json.optSafeString("query_type") ?: "product_research",
-                        provider = json.optSafeString("provider") ?: "gemini",
+                        provider = json.optSafeString("provider_used")
+                            ?: json.optSafeString("provider")
+                            ?: "tavily_keyless",
                         model = json.optSafeString("model") ?: "gemini-3.5-flash-lite",
-                        researchMode = json.optSafeString("research_mode") ?: "ai_estimate_ungrounded",
+                        researchMode = json.optSafeString("research_mode") ?: "evidence_verified",
                         groundingUsed = json.optBoolean("grounding_used", false),
                         comparisonSummary = json.optSafeString("comparison_summary") ?: "",
                         disclaimer = json.optSafeString("disclaimer") ?: "",
                         retrievedAt = json.optSafeString("retrieved_at"),
                         cached = json.optBoolean("cached", false),
                         sourceUrls = json.optJSONArray("source_urls").toSourceLinks(),
-                        items = list
+                        items = list,
+                        priceStale = json.optBoolean("price_stale", false),
+                        excludedResultsCount = json.optInt("excluded_results_count", 0),
+                        excludedReasons = json.optJSONArray("excluded_reasons").toStringList()
                     )
                 )
             } else {

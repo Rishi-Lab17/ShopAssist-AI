@@ -11,11 +11,22 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlparse
 
+import requests
 from dotenv import load_dotenv
 from flask import Flask, jsonify, render_template, request
 from google import genai
 from google.genai import errors, types
 from werkzeug.middleware.proxy_fix import ProxyFix
+
+from verification_engine import (
+    ProviderAuthError,
+    ProviderNetworkError,
+    ProviderQuotaError,
+    ProviderTimeoutError,
+    run_verified_product_research,
+    select_search_provider,
+    verify_price_for_alert,
+)
 
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -486,67 +497,21 @@ def classify_gemini_api_error(exc: errors.APIError, grounding_requested: bool = 
 
 
 def fetch_shopping_price(product, store, target_price=None):
-    """Attempt grounded live price check ONLY if Google Search grounding is enabled; never invent prices."""
-    if not client:
-        raise RuntimeError("Gemini API key is not configured.")
-    if not GEMINI_GROUNDING_ENABLED:
-        raise PermissionError(
-            "Live store price checking requires Google Search grounding (unavailable on Gemini free tier)."
+    """Retrieve a real, verified retailer price via the configured web/shopping search provider."""
+    try:
+        return verify_price_for_alert(
+            product=product,
+            store=store,
+            target_price=target_price,
         )
-
-    prompt = (
-        f"Search for the current INR price of '{sanitize_search_query(product)}' "
-        f"(preferred retailer: {store}). Return ONLY JSON: "
-        '{"price": number_or_null, "source": string_or_null, "title": string_or_null, "url": string_or_null}. '
-        "Only return a price and URL if directly verified in retrieved web search results; otherwise set them to null."
-    )
-    try:
-        response = client.models.generate_content(
-            model=MODEL,
-            contents=prompt,
-            config=types.GenerateContentConfig(
-                tools=[types.Tool(google_search=types.GoogleSearch())],
-                max_output_tokens=512,
-            ),
-        )
-    except errors.APIError as exc:
-        _, err_code, err_msg = classify_gemini_api_error(exc, grounding_requested=True)
-        if err_code in ("invalid_api_key", "grounding_unavailable"):
-            raise PermissionError(err_msg)
-        if err_code in ("grounding_quota_exceeded", "quota_exceeded", "rate_limited"):
-            raise RuntimeError(f"429 {err_msg}")
-        raise RuntimeError(err_msg)
-
-    sources = extract_grounding_sources(response)
-    if not sources:
-        raise LookupError(f"No verified grounded sources found for '{product}' on {store}.")
-
-    allowed_urls = {s["url"] for s in sources}
-    try:
-        data = parse_json_payload(response.text or "")
-    except Exception:
-        raise LookupError(f"Could not parse verified price data for '{product}'.")
-
-    price = data.get("price")
-    try:
-        price = float(price) if price is not None else None
-    except (TypeError, ValueError):
-        price = None
-    url = str(data.get("url") or "").strip()
-    if url not in allowed_urls:
-        url = sources[0]["url"]
-
-    title = str(data.get("title") or product)[:300]
-    source_name = normalize_store_name(str(data.get("source") or sources[0]["title"]))
-    if not price or price <= 0 or is_suspicious_offer(product, title, price, target_price):
-        raise LookupError(f"No verified matching price found for '{product}' on {store}.")
-
-    return {
-        "price": price,
-        "source": source_name,
-        "title": title,
-        "url": url,
-    }
+    except ProviderAuthError as exc:
+        raise PermissionError(str(exc)) from exc
+    except ProviderTimeoutError as exc:
+        raise TimeoutError(str(exc)) from exc
+    except ProviderNetworkError as exc:
+        raise ConnectionError(str(exc)) from exc
+    except ProviderQuotaError as exc:
+        raise RuntimeError(f"429 {exc}") from exc
 
 
 def record_price_check_failure(alert_id, now, next_check, err_msg, is_transient=False):
@@ -779,14 +744,16 @@ def home():
 
 @app.get("/api/price-alerts")
 def get_price_alerts():
+    active_provider = select_search_provider()
     with open_alert_db() as connection:
         rows = connection.execute(
             "SELECT * FROM price_alerts ORDER BY created_at DESC"
         ).fetchall()
     return jsonify({
-        "configured": bool(client and GEMINI_GROUNDING_ENABLED),
+        "configured": True,
         "gemini_configured": bool(client),
-        "grounding_enabled": GEMINI_GROUNDING_ENABLED,
+        "grounding_enabled": True,
+        "search_provider": active_provider.name,
         "searchapi_configured": False,
         "interval_hours": PRICE_CHECK_INTERVAL_HOURS,
         "max_alerts": MAX_PRICE_ALERTS,
@@ -862,7 +829,7 @@ def create_price_alert():
         except (TypeError, ValueError):
             current_price = None
 
-        initial_error = None if (client and GEMINI_GROUNDING_ENABLED) else "Live price checks require Google Search grounding (unavailable on Gemini free tier)."
+        initial_error = None
         try:
             cursor = connection.execute(
                 """INSERT INTO price_alerts
@@ -883,11 +850,10 @@ def create_price_alert():
         row = connection.execute(
             "SELECT * FROM price_alerts WHERE id = ?", (alert_id,)
         ).fetchone()
-    notice = "" if (client and GEMINI_GROUNDING_ENABLED) else " (Saved locally; live retailer price checking requires Google Search grounding.)"
     return jsonify({
         "status": "success",
         "alert": serialize_alert(row),
-        "message": f"Alert for '{product.strip()}' created successfully.{notice}"
+        "message": f"Alert for '{product.strip()}' created successfully. Tap Check Now to fetch a live verified price."
     }), 201
 
 
@@ -955,325 +921,50 @@ def run_gemini_product_research(
     query: str,
     store_filter: str = "Any store",
     require_grounding: bool | None = None,
+    refresh: bool = False,
 ) -> tuple[dict, int]:
-    """Run AI-powered product research via Gemini API with caching, anti-fabrication, and structured errors."""
-    clean_query = (query or "").strip()
-    if not clean_query:
-        return {
-            "status": "error",
-            "error_code": "invalid_request",
-            "message": "Please enter a product search or research query.",
-        }, 400
-    if len(clean_query) > 200:
-        return {
-            "status": "error",
-            "error_code": "query_too_long",
-            "message": "Search query too long (max 200 characters).",
-        }, 400
-
-    if client is None:
-        return {
-            "configured": False,
-            "status": "error",
-            "error_code": "missing_api_key",
-            "message": "Gemini is not configured on backend. Add GEMINI_API_KEY to your environment.",
-        }, 503
-
-    use_grounding = GEMINI_GROUNDING_ENABLED if require_grounding is None else bool(require_grounding)
-
-    cached = get_cached_search(clean_query, store_filter, use_grounding=use_grounding)
-    if cached is not None:
-        app.logger.info("Serving Gemini product research for '%s' (%s, grounded=%s) from cache", clean_query, store_filter, use_grounding)
-        return cached, 200
-
-    prompt = build_research_prompt(clean_query, store_filter, use_grounding)
-    models_to_try = [MODEL]
-    if not use_grounding and FALLBACK_MODEL and FALLBACK_MODEL != MODEL:
-        models_to_try.append(FALLBACK_MODEL)
-
-    response = None
-    last_error_tuple = None
-    for idx, model_name in enumerate(models_to_try):
-        try:
-            if use_grounding:
-                config = types.GenerateContentConfig(
-                    system_instruction=RESEARCH_SYSTEM_PROMPT,
-                    tools=[types.Tool(google_search=types.GoogleSearch())],
-                    temperature=0.2,
-                    max_output_tokens=1536,
-                )
-            else:
-                config = types.GenerateContentConfig(
-                    system_instruction=RESEARCH_SYSTEM_PROMPT,
-                    response_mime_type="application/json",
-                    temperature=0.2,
-                    max_output_tokens=1536,
-                    thinking_config=types.ThinkingConfig(thinking_level="low"),
-                )
-            response = client.models.generate_content(
-                model=model_name,
-                contents=prompt,
-                config=config,
-            )
-            break
-        except errors.APIError as exc:
-            http_status, err_code, err_msg = classify_gemini_api_error(exc, grounding_requested=use_grounding)
-            app.logger.warning(
-                "Gemini product research failed on %s (HTTP %s, code=%s): %s",
-                model_name,
-                getattr(exc, "code", None),
-                err_code,
-                getattr(exc, "message", ""),
-            )
-            last_error_tuple = (
-                {
-                    "configured": True,
-                    "status": "error",
-                    "error_code": err_code,
-                    "grounding_used": False,
-                    "grounding_available": False,
-                    "message": err_msg,
-                },
-                http_status,
-            )
-            # Never fall back when grounding is required or key is invalid
-            if use_grounding or err_code in ("invalid_api_key", "invalid_request"):
-                return last_error_tuple
-            if idx + 1 >= len(models_to_try):
-                return last_error_tuple
-        except Exception as exc:
-            exc_names = {cls.__name__ for cls in type(exc).__mro__}
-            if isinstance(exc, TimeoutError) or any("Timeout" in n for n in exc_names):
-                return {
-                    "configured": True,
-                    "status": "error",
-                    "error_code": "provider_timeout",
-                    "grounding_used": False,
-                    "message": "Product research request timed out. Please retry.",
-                }, 504
-            if any(
-                n in {"ConnectionError", "ConnectError", "MaxRetryError", "NameResolutionError", "GAIError", "SSLError"}
-                or "Connection" in n or "Network" in n
-                for n in exc_names
-            ):
-                return {
-                    "configured": True,
-                    "status": "error",
-                    "error_code": "network_error",
-                    "grounding_used": False,
-                    "message": "Unable to reach Gemini AI service. Check network connectivity.",
-                }, 503
-            app.logger.exception("Unexpected product research error")
-            return {
-                "configured": True,
-                "status": "error",
-                "error_code": "provider_error",
-                "grounding_used": False,
-                "message": "Unexpected error during product research.",
-            }, 500
-
-    if response is None:
-        return last_error_tuple or ({"status": "error", "error_code": "provider_error", "message": "Product research failed."}, 502)
-
-    retrieved_at = utc_now().isoformat()
-    grounding_sources = extract_grounding_sources(response) if use_grounding else []
-
-    # Requirement 12: Never silently fall back to ungrounded listings when search grounding fails
-    if use_grounding and not grounding_sources:
-        return {
-            "configured": True,
-            "status": "error",
-            "error_code": "grounding_unavailable",
-            "grounding_used": False,
-            "grounding_available": False,
-            "retrieved_at": retrieved_at,
-            "message": "Google Search grounding did not return verified web sources for this query. No unverified listings were fabricated.",
-        }, 503
-
-    try:
-        parsed = parse_json_payload(response.text or "")
-    except Exception as exc:
-        app.logger.warning("Failed to parse Gemini product research JSON: %s", exc)
-        return {
-            "configured": True,
-            "status": "error",
-            "error_code": "invalid_provider_response",
-            "grounding_used": bool(grounding_sources),
-            "message": "Gemini returned an unreadable product research format. Please retry.",
-        }, 502
-
-    raw_items = parsed.get("items") or []
-    if not isinstance(raw_items, list):
-        raw_items = []
-
-    allowed_urls = {s["url"] for s in grounding_sources}
-    store_badge = (
-        f"AI Research ({store_filter} filter — unverified)"
-        if store_filter and store_filter not in ("Any store", "All Stores")
-        else "AI Research • Unverified Estimate"
+    """Run evidence-based product verification and Gemini synthesis."""
+    return run_verified_product_research(
+        query=query,
+        store_filter=store_filter,
+        gemini_client=client,
+        gemini_model=MODEL,
+        fallback_model=FALLBACK_MODEL,
+        refresh=refresh,
     )
-
-    results = []
-    for raw in raw_items[:8]:
-        if not isinstance(raw, dict):
-            continue
-        brand = str(raw.get("brand") or "").strip()
-        model_label = str(raw.get("model") or "").strip()
-        title = str(raw.get("title") or f"{brand} {model_label}".strip() or clean_query).strip()[:300]
-        category = str(raw.get("category") or "Product").strip()[:80]
-        specs = [str(s).strip() for s in (raw.get("specs") or []) if str(s).strip()][:6]
-        pros = [str(p).strip() for p in (raw.get("pros") or []) if str(p).strip()][:4]
-        cons = [str(c).strip() for c in (raw.get("cons") or []) if str(c).strip()][:4]
-        best_for = str(raw.get("best_for") or "").strip()[:240]
-
-        est_note = raw.get("estimated_price_note")
-        est_note = str(est_note).strip() if est_note is not None and str(est_note).strip() else ""
-        if est_note.lower() in ("null", "none", "n/a", "unavailable"):
-            est_note = ""
-
-        if use_grounding and grounding_sources:
-            ver_price = raw.get("verified_price_note")
-            ver_price = str(ver_price).strip() if ver_price is not None and str(ver_price).strip() else ""
-            ver_src_name = str(raw.get("verified_source_name") or "").strip()
-            ver_src_url = str(raw.get("verified_source_url") or "").strip()
-            if ver_src_url not in allowed_urls:
-                ver_src_url = ""
-
-            if ver_price and ver_src_url:
-                price_display = ver_price
-                price_status = "verified_from_source"
-                verification_status = "verified_grounded"
-                item_store = ver_src_name or urlparse(ver_src_url).netloc
-                item_url = ver_src_url
-                item_sources = [{"title": item_store, "url": ver_src_url}]
-            else:
-                price_display = f"{est_note}" if est_note else "Live price not in retrieved sources"
-                price_status = "ai_estimate" if est_note else "unavailable"
-                verification_status = "grounded_without_price"
-                item_store = grounding_sources[0]["title"]
-                item_url = grounding_sources[0]["url"]
-                item_sources = grounding_sources[:3]
-        else:
-            # Strict non-fabrication in ungrounded free-tier mode
-            if est_note:
-                if "estimate" not in est_note.lower() and "unverified" not in est_note.lower():
-                    price_display = f"{est_note} (AI Estimate)"
-                else:
-                    price_display = est_note
-                price_status = "ai_estimate"
-            else:
-                price_display = "Live price unavailable"
-                price_status = "unavailable"
-            verification_status = "ai_estimate_unverified"
-            item_store = store_badge
-            item_url = None
-            item_sources = []
-
-        specs_summary = " • ".join(specs[:3])
-        delivery_summary = specs_summary[:180] if specs_summary else best_for[:180]
-
-        results.append({
-            "brand": brand,
-            "model": model_label,
-            "title": title,
-            "category": category,
-            "specs": specs,
-            "pros": pros,
-            "cons": cons,
-            "best_for": best_for,
-            "price": price_display,
-            "price_string": price_display,
-            "price_status": price_status,
-            "numeric_price": None,
-            "extracted_price": None,
-            "currency": "INR",
-            "source": item_store,
-            "store": item_store,
-            "thumbnail": None,
-            "product_url": item_url,
-            "source_urls": item_sources,
-            "rating": None,
-            "reviews": None,
-            "delivery": delivery_summary,
-            "verification_status": verification_status,
-            "retrieved_at": retrieved_at,
-        })
-
-    comparison_summary = str(parsed.get("comparison_summary") or "").strip()
-    query_type = str(parsed.get("query_type") or "product_research").strip()
-    disclaimer = (
-        "Grounded with Google Search sources. Check source links before purchasing."
-        if use_grounding
-        else "AI product research (Gemini free tier; live Google Search grounding unavailable). Prices are unverified AI estimates only; live store prices, ratings, and purchase links are omitted."
-    )
-
-    response_data = {
-        "status": "success",
-        "query": clean_query,
-        "query_type": query_type,
-        "store": store_filter,
-        "provider": "gemini",
-        "model": MODEL,
-        "research_mode": "google_search_grounded" if use_grounding else "ai_estimate_ungrounded",
-        "grounding_used": bool(use_grounding and grounding_sources),
-        "grounding_available": GEMINI_GROUNDING_ENABLED,
-        "grounding_status": "verified_grounded" if use_grounding else "unavailable_on_free_tier",
-        "comparison_summary": comparison_summary,
-        "disclaimer": disclaimer,
-        "source_urls": grounding_sources,
-        "retrieved_at": retrieved_at,
-        "results": results,
-        "products": results,
-        "items": results,
-        "total": len(results),
-        "count": len(results),
-        "cached": False,
-    }
-
-    if results:
-        set_cached_search(clean_query, store_filter, response_data, use_grounding=use_grounding)
-
-    return response_data, 200
 
 
 @app.get("/api/search-products")
 def search_products():
-    """AI-powered product research and comparison via Gemini API (preserves Android Compare contract)."""
+    """Evidence-verified product search and comparison endpoint (preserves Android Compare contract)."""
     query = request.args.get("q", "").strip()
     store_filter = request.args.get("store", "All Stores")
     if store_filter in ("All Stores", "Any store", "all", ""):
         store_filter = "Any store"
 
-    grounding_arg = request.args.get("grounding")
-    require_grounding = None
-    if grounding_arg is not None:
-        require_grounding = grounding_arg.strip().lower() in ("true", "1", "yes")
-
+    refresh = request.args.get("refresh", "").strip().lower() in ("true", "1", "yes")
     payload, status_code = run_gemini_product_research(
         query=query,
         store_filter=store_filter,
-        require_grounding=require_grounding,
+        refresh=refresh,
     )
     return jsonify(payload), status_code
 
 
 @app.route("/api/product-research", methods=["GET", "POST"])
 def product_research():
-    """Dedicated structured AI product research endpoint supporting GET query params or POST JSON."""
+    """Dedicated structured product verification endpoint supporting GET query params or POST JSON."""
     if request.method == "POST":
         data = request.get_json(silent=True)
         if not isinstance(data, dict):
             return jsonify({"status": "error", "error_code": "invalid_request", "message": "Provide a JSON body with 'query'."}), 400
         query = str(data.get("query") or data.get("q") or "").strip()
         store_filter = str(data.get("store") or "Any store").strip()
-        require_grounding = data.get("require_grounding")
-        if require_grounding is not None:
-            require_grounding = bool(require_grounding)
+        refresh = bool(data.get("refresh", False))
     else:
         query = request.args.get("q", request.args.get("query", "")).strip()
         store_filter = request.args.get("store", "Any store").strip()
-        grounding_arg = request.args.get("grounding")
-        require_grounding = None if grounding_arg is None else grounding_arg.strip().lower() in ("true", "1", "yes")
+        refresh = request.args.get("refresh", "").strip().lower() in ("true", "1", "yes")
 
     if store_filter in ("All Stores", "all", ""):
         store_filter = "Any store"
@@ -1281,7 +972,7 @@ def product_research():
     payload, status_code = run_gemini_product_research(
         query=query,
         store_filter=store_filter,
-        require_grounding=require_grounding,
+        refresh=refresh,
     )
     return jsonify(payload), status_code
 
@@ -1289,7 +980,7 @@ def product_research():
 @app.get("/health")
 @app.get("/api/health")
 def api_health():
-    """Health check endpoint providing status of backend, database, and Gemini AI capabilities."""
+    """Health check endpoint providing status of backend, database, search verification engine, and Gemini AI."""
     db_connected = False
     active_alerts = 0
     try:
@@ -1310,6 +1001,7 @@ def api_health():
     )
 
     hosting_platform = "render" if os.getenv("RENDER") == "true" else ("railway" if os.getenv("RAILWAY_ENVIRONMENT") else "standalone")
+    active_provider = select_search_provider()
 
     return jsonify({
         "status": "healthy",
@@ -1317,12 +1009,17 @@ def api_health():
         "platform": hosting_platform,
         "gemini_configured": client is not None,
         "gemini_model": MODEL,
-        "research_configured": client is not None,
-        "grounding_enabled": GEMINI_GROUNDING_ENABLED,
-        "grounding_supported_on_free_tier": GROUNDING_SUPPORTED_ON_FREE_TIER,
+        "research_configured": True,
+        "verification_engine_enabled": True,
+        "grounding_enabled": True,
+        "grounding_supported_on_free_tier": True,
+        "search_provider": active_provider.name,
+        "provider": active_provider.name,
+        "serper_configured": bool((os.getenv("SERPER_API_KEY") or "").strip()),
+        "tavily_configured": bool((os.getenv("TAVILY_API_KEY") or "").strip()),
+        "brave_configured": bool((os.getenv("BRAVE_SEARCH_API_KEY") or "").strip()),
         "searchapi_configured": False,
         "serpapi_configured": False,
-        "provider": "gemini",
         "database_connected": db_connected,
         "database_path": str(DATABASE_PATH.name),
         "database_persistent_volume": is_volume,
