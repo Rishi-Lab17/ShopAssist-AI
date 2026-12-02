@@ -320,7 +320,8 @@ class ProductCardUiMapperTest {
             alerted = true
         )
         assertEquals("₹28,000.00", AlertsAdapter.formatCurrency(alert.targetPrice))
-        assertEquals("2026-12-02 05:35:00+00:00", AlertsAdapter.formatDisplayTimestamp(alert.lastChecked))
+        assertEquals("2026-12-02 05:35:00", AlertsAdapter.formatDisplayTimestamp(alert.lastChecked))
+        assertEquals("2026-12-02 05:35:00", AlertsAdapter.formatDisplayTimestamp("2026-12-02T05:35:00.123456+00:00"))
         assertEquals("Not checked yet", AlertsAdapter.formatDisplayTimestamp(null))
     }
 }

@@ -29,6 +29,15 @@
             android:text="Product: -" />
 
         <TextView
+            android:id="@+id/tvDetailsVariant"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:textColor="@color/muted_text"
+            android:textSize="13sp"
+            android:text="Variant: Standard" />
+
+        <TextView
             android:id="@+id/tvDetailsStore"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -49,13 +58,32 @@
             android:text="Target Price: -" />
 
         <TextView
+            android:id="@+id/tvDetailsInitialPrice"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:textColor="@color/muted_text"
+            android:textSize="13sp"
+            android:text="Initial Verified Price: -" />
+
+        <TextView
             android:id="@+id/tvDetailsCurrentPrice"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
             android:textColor="@color/ink_text"
             android:textSize="14sp"
+            android:textStyle="bold"
             android:text="Current Price: -" />
+
+        <TextView
+            android:id="@+id/tvDetailsPriceChange"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:textColor="@color/muted_text"
+            android:textSize="13sp"
+            android:text="Price Change: -" />
 
         <TextView
             android:id="@+id/tvDetailsStatus"
@@ -74,7 +102,7 @@
             android:layout_marginTop="6dp"
             android:textColor="@color/muted_text"
             android:textSize="12sp"
-            android:text="Notification Email: -" />
+            android:text="Reference Email: -" />
 
         <TextView
             android:id="@+id/tvDetailsUrl"

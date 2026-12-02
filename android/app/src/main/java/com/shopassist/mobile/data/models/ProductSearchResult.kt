@@ -27,7 +27,22 @@ data class RetailerOffer(
     val sourceName: String? = null,
     val sourceUrl: String? = null,
     val retrievedAt: String? = null,
-    val verificationStatus: String = "PARTIALLY_VERIFIED"
+    val verificationStatus: String = "PARTIALLY_VERIFIED",
+    val retailerId: String = "",
+    val productTitle: String? = null,
+    val exactModel: String? = null,
+    val variantKey: String? = null,
+    val storage: String? = null,
+    val ram: String? = null,
+    val colour: String? = null,
+    val condition: String? = null,
+    val modelNumber: String? = null,
+    val directRetailer: Boolean = true,
+    val originalPrice: Double? = null,
+    val originalPriceDisplay: String? = null,
+    val rating: Double? = null,
+    val reviews: Int? = null,
+    val variantSpecified: Boolean = false
 )
 
 data class VerifiedFact(
@@ -68,7 +83,19 @@ data class ProductSearchResult(
     val estimateReasonUnverified: String? = null,
     val currency: String = "INR",
     val excludedResultsCount: Int = 0,
-    val excludedReasons: List<String> = emptyList()
+    val excludedReasons: List<String> = emptyList(),
+    val productId: String? = null,
+    val exactModel: String? = null,
+    val variant: String? = null,
+    val variantKey: String? = null,
+    val storage: String? = null,
+    val ram: String? = null,
+    val colour: String? = null,
+    val condition: String? = null,
+    val modelNumber: String? = null,
+    val lowestVerifiedPrice: Double? = null,
+    val highestVerifiedPrice: Double? = null,
+    val variantComparisonNote: String? = null
 )
 
 data class ProductResearchResponse(
@@ -86,5 +113,6 @@ data class ProductResearchResponse(
     val items: List<ProductSearchResult>,
     val priceStale: Boolean = false,
     val excludedResultsCount: Int = 0,
-    val excludedReasons: List<String> = emptyList()
+    val excludedReasons: List<String> = emptyList(),
+    val storeFilterApplied: String? = null
 )

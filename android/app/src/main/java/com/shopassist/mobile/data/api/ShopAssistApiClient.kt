@@ -1,9 +1,16 @@
 package com.shopassist.mobile.data.api
 
 import com.shopassist.mobile.UrlValidator
+import com.shopassist.mobile.data.models.AlertsListResponse
 import com.shopassist.mobile.data.models.ChatMessage
+import com.shopassist.mobile.data.models.DailyPriceSummary
+import com.shopassist.mobile.data.models.DueCheckResponse
 import com.shopassist.mobile.data.models.MessageSender
 import com.shopassist.mobile.data.models.PriceAlertItem
+import com.shopassist.mobile.data.models.PriceHistoryEntry
+import com.shopassist.mobile.data.models.PriceHistoryResponse
+import com.shopassist.mobile.data.models.PriceHistoryStats
+import com.shopassist.mobile.data.models.PriceUpdateEvent
 import com.shopassist.mobile.data.models.ProductResearchResponse
 import com.shopassist.mobile.data.models.ProductSearchResult
 import com.shopassist.mobile.data.models.RetailerOffer
@@ -43,6 +50,23 @@ object ShopAssistApiClient {
         if (!has(key) || isNull(key)) return default
         val v = optString(key).trim()
         return if (v.isEmpty() || v.equals("null", ignoreCase = true)) default else v
+    }
+
+    private fun JSONObject.optSafeDouble(key: String): Double? {
+        if (!has(key) || isNull(key)) return null
+        val d = optDouble(key, Double.NaN)
+        return if (d.isNaN()) null else d
+    }
+
+    private fun JSONObject.optSafePositiveDouble(key: String): Double? {
+        val d = optSafeDouble(key) ?: return null
+        return if (d > 0.0) d else null
+    }
+
+    private fun JSONObject.optSafeInt(key: String): Int? {
+        if (!has(key) || isNull(key)) return null
+        val v = optInt(key, Int.MIN_VALUE)
+        return if (v == Int.MIN_VALUE) null else v
     }
 
     private fun JSONObject.optSafeHttpUrl(key: String): String? {
@@ -87,17 +111,12 @@ object ShopAssistApiClient {
     }
 
     private fun parsePriceAlertItem(obj: JSONObject, fallbackId: Int = 0): PriceAlertItem {
-        val currentPrice = if (obj.has("current_price") && !obj.isNull("current_price")) {
-            val cp = obj.optDouble("current_price")
-            if (cp > 0.0 && !cp.isNaN()) cp else null
-        } else null
-
         return PriceAlertItem(
             id = obj.optInt("id", fallbackId),
             product = obj.optSafeString("product") ?: obj.optSafeString("title") ?: "Tracked Item",
             targetPrice = obj.optDouble("target_price", 0.0),
             store = obj.optSafeString("store") ?: "Any store",
-            currentPrice = currentPrice,
+            currentPrice = obj.optSafePositiveDouble("current_price"),
             currentSource = obj.optSafeString("current_source"),
             currentTitle = obj.optSafeString("current_title"),
             productUrl = obj.optSafeHttpUrl("product_url"),
@@ -107,8 +126,49 @@ object ShopAssistApiClient {
             alerted = obj.optBoolean("alerted", false),
             lastError = obj.optSafeString("last_error"),
             createdAt = obj.optSafeString("created_at"),
-            email = obj.optSafeString("email")
+            email = obj.optSafeString("email"),
+            productId = obj.optSafeString("product_id"),
+            exactModel = obj.optSafeString("exact_model"),
+            exactVariant = obj.optSafeString("exact_variant"),
+            initialVerifiedPrice = obj.optSafePositiveDouble("initial_verified_price"),
+            lastVerifiedPrice = obj.optSafePositiveDouble("last_verified_price"),
+            lastCheckStatus = obj.optSafeString("last_check_status"),
+            historyCount = obj.optInt("history_count", 0),
+            updatedAt = obj.optSafeString("updated_at")
         )
+    }
+
+    private fun parseUpdateEvent(obj: JSONObject): PriceUpdateEvent? {
+        val id = obj.optInt("id", 0)
+        if (id <= 0) return null
+        return PriceUpdateEvent(
+            id = id,
+            alertId = obj.optInt("alert_id", 0),
+            product = obj.optSafeString("product") ?: "Tracked Item",
+            variant = obj.optSafeString("variant"),
+            retailer = obj.optSafeString("retailer"),
+            previousPrice = obj.optSafePositiveDouble("previous_price"),
+            currentPrice = obj.optSafePositiveDouble("current_price"),
+            difference = obj.optSafeDouble("difference"),
+            targetPrice = obj.optDouble("target_price", 0.0),
+            targetReached = obj.optBoolean("target_reached", false),
+            outcome = obj.optSafeString("outcome") ?: "unchanged",
+            sourceName = obj.optSafeString("source_name"),
+            sourceUrl = obj.optSafeHttpUrl("source_url"),
+            checkedAt = obj.optSafeString("checked_at"),
+            displayedAt = obj.optSafeString("displayed_at"),
+            dismissedAt = obj.optSafeString("dismissed_at")
+        )
+    }
+
+    private fun JSONArray?.toUpdateEvents(): List<PriceUpdateEvent> {
+        if (this == null) return emptyList()
+        val list = ArrayList<PriceUpdateEvent>(length())
+        for (i in 0 until length()) {
+            val obj = optJSONObject(i) ?: continue
+            parseUpdateEvent(obj)?.let { list.add(it) }
+        }
+        return list
     }
 
     suspend fun getHealth(serverUrl: String): Result<ServerHealth> = withContext(Dispatchers.IO) {
@@ -278,7 +338,22 @@ object ShopAssistApiClient {
                     sourceName = obj.optSafeString("source_name"),
                     sourceUrl = obj.optSafeHttpUrl("source_url"),
                     retrievedAt = obj.optSafeString("retrieved_at"),
-                    verificationStatus = obj.optSafeString("verification_status") ?: "PARTIALLY_VERIFIED"
+                    verificationStatus = obj.optSafeString("verification_status") ?: "PARTIALLY_VERIFIED",
+                    retailerId = obj.optSafeString("retailer_id") ?: "",
+                    productTitle = obj.optSafeString("product_title"),
+                    exactModel = obj.optSafeString("exact_model"),
+                    variantKey = obj.optSafeString("variant_key"),
+                    storage = obj.optSafeString("storage"),
+                    ram = obj.optSafeString("ram"),
+                    colour = obj.optSafeString("colour"),
+                    condition = obj.optSafeString("condition"),
+                    modelNumber = obj.optSafeString("model_number"),
+                    directRetailer = obj.optBoolean("direct_retailer", true),
+                    originalPrice = obj.optSafePositiveDouble("original_price"),
+                    originalPriceDisplay = obj.optSafeString("original_price_display"),
+                    rating = obj.optSafePositiveDouble("rating"),
+                    reviews = obj.optSafeInt("reviews"),
+                    variantSpecified = obj.optBoolean("variant_specified", false)
                 )
             )
         }
@@ -321,7 +396,7 @@ object ShopAssistApiClient {
     ): Result<ProductResearchResponse> = withContext(Dispatchers.IO) {
         try {
             val encodedQ = URLEncoder.encode(query.trim(), "UTF-8")
-            val storeParam = if (!store.isNullOrBlank() && store != "All Stores") {
+            val storeParam = if (!store.isNullOrBlank() && store != "All Stores" && store != "Any store") {
                 "&store=" + URLEncoder.encode(store.trim(), "UTF-8")
             } else {
                 ""
@@ -371,8 +446,8 @@ object ShopAssistApiClient {
                             store = storeName,
                             thumbnail = obj.optSafeHttpUrl("thumbnail"),
                             productUrl = obj.optSafeHttpUrl("product_url"),
-                            rating = if (obj.has("rating") && !obj.isNull("rating")) obj.optDouble("rating") else null,
-                            reviews = if (obj.has("reviews") && !obj.isNull("reviews")) obj.optInt("reviews") else null,
+                            rating = obj.optSafePositiveDouble("rating"),
+                            reviews = obj.optSafeInt("reviews"),
                             delivery = obj.optSafeString("delivery"),
                             brand = obj.optSafeString("brand"),
                             model = obj.optSafeString("model"),
@@ -393,7 +468,19 @@ object ShopAssistApiClient {
                             estimateReasonUnverified = obj.optSafeString("estimate_reason_unverified"),
                             currency = obj.optSafeString("currency") ?: "INR",
                             excludedResultsCount = obj.optInt("excluded_results_count", 0),
-                            excludedReasons = obj.optJSONArray("excluded_reasons").toStringList()
+                            excludedReasons = obj.optJSONArray("excluded_reasons").toStringList(),
+                            productId = obj.optSafeString("product_id"),
+                            exactModel = obj.optSafeString("exact_model"),
+                            variant = obj.optSafeString("variant"),
+                            variantKey = obj.optSafeString("variant_key"),
+                            storage = obj.optSafeString("storage"),
+                            ram = obj.optSafeString("ram"),
+                            colour = obj.optSafeString("colour"),
+                            condition = obj.optSafeString("condition"),
+                            modelNumber = obj.optSafeString("model_number"),
+                            lowestVerifiedPrice = obj.optSafePositiveDouble("lowest_verified_price"),
+                            highestVerifiedPrice = obj.optSafePositiveDouble("highest_verified_price"),
+                            variantComparisonNote = obj.optSafeString("variant_comparison_note")
                         )
                     )
                 }
@@ -415,7 +502,8 @@ object ShopAssistApiClient {
                         items = list,
                         priceStale = json.optBoolean("price_stale", false),
                         excludedResultsCount = json.optInt("excluded_results_count", 0),
-                        excludedReasons = json.optJSONArray("excluded_reasons").toStringList()
+                        excludedReasons = json.optJSONArray("excluded_reasons").toStringList(),
+                        storeFilterApplied = json.optSafeString("store_filter")
                     )
                 )
             } else {
@@ -427,41 +515,52 @@ object ShopAssistApiClient {
         }
     }
 
-    suspend fun getPriceAlerts(serverUrl: String, email: String? = null): Result<List<PriceAlertItem>> = withContext(Dispatchers.IO) {
-        try {
-            val emailParam = if (!email.isNullOrBlank()) {
-                "?email=" + URLEncoder.encode(email.trim(), "UTF-8")
-            } else {
-                ""
-            }
-            val endpoint = "${normalizeBaseUrl(serverUrl)}/api/price-alerts$emailParam"
+    suspend fun getPriceAlerts(serverUrl: String, email: String? = null): Result<List<PriceAlertItem>> =
+        getPriceAlertsWithUpdates(serverUrl, email).map { it.alerts }
 
-            val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                connectTimeout = CONNECT_TIMEOUT_MS
-                readTimeout = 15000
-                setRequestProperty("Accept", "application/json")
-            }
-
-            val code = conn.responseCode
-            if (code in 200..299) {
-                val responseText = conn.inputStream.bufferedReader().use { it.readText() }
-                val json = JSONObject(responseText)
-                val alertsArray = json.optJSONArray("alerts") ?: JSONArray()
-                val list = ArrayList<PriceAlertItem>()
-                for (i in 0 until alertsArray.length()) {
-                    val obj = alertsArray.getJSONObject(i)
-                    list.add(parsePriceAlertItem(obj))
+    suspend fun getPriceAlertsWithUpdates(serverUrl: String, email: String? = null): Result<AlertsListResponse> =
+        withContext(Dispatchers.IO) {
+            try {
+                val emailParam = if (!email.isNullOrBlank()) {
+                    "?email=" + URLEncoder.encode(email.trim(), "UTF-8")
+                } else {
+                    ""
                 }
-                Result.success(list)
-            } else {
-                val errorText = conn.errorStream?.bufferedReader()?.use { it.readText() } ?: "HTTP $code"
-                Result.failure(parseApiHttpException(code, errorText))
+                val endpoint = "${normalizeBaseUrl(serverUrl)}/api/price-alerts$emailParam"
+
+                val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = CONNECT_TIMEOUT_MS
+                    readTimeout = 20000
+                    setRequestProperty("Accept", "application/json")
+                }
+
+                val code = conn.responseCode
+                if (code in 200..299) {
+                    val responseText = conn.inputStream.bufferedReader().use { it.readText() }
+                    val json = JSONObject(responseText)
+                    val alertsArray = json.optJSONArray("alerts") ?: JSONArray()
+                    val list = ArrayList<PriceAlertItem>()
+                    for (i in 0 until alertsArray.length()) {
+                        val obj = alertsArray.getJSONObject(i)
+                        list.add(parsePriceAlertItem(obj))
+                    }
+                    val updates = json.optJSONArray("pending_updates").toUpdateEvents()
+                    Result.success(
+                        AlertsListResponse(
+                            alerts = list,
+                            pendingUpdates = updates,
+                            maxAlerts = json.optInt("max_alerts", 7)
+                        )
+                    )
+                } else {
+                    val errorText = conn.errorStream?.bufferedReader()?.use { it.readText() } ?: "HTTP $code"
+                    Result.failure(parseApiHttpException(code, errorText))
+                }
+            } catch (e: Exception) {
+                Result.failure(e)
             }
-        } catch (e: Exception) {
-            Result.failure(e)
         }
-    }
 
     suspend fun createPriceAlert(
         serverUrl: String,
@@ -469,14 +568,18 @@ object ShopAssistApiClient {
         targetPrice: Double,
         store: String = "Any store",
         productUrl: String? = null,
-        email: String? = null
+        email: String? = null,
+        exactVariant: String? = null,
+        exactModel: String? = null,
+        currentPrice: Double? = null,
+        currentSource: String? = null
     ): Result<PriceAlertItem> = withContext(Dispatchers.IO) {
         try {
             val endpoint = "${normalizeBaseUrl(serverUrl)}/api/price-alerts"
             val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 connectTimeout = CONNECT_TIMEOUT_MS
-                readTimeout = 15000
+                readTimeout = 20000
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json; charset=utf-8")
                 setRequestProperty("Accept", "application/json")
@@ -486,12 +589,12 @@ object ShopAssistApiClient {
                 put("product", product.trim())
                 put("target_price", targetPrice)
                 put("store", store.trim())
-                if (!productUrl.isNullOrBlank()) {
-                    put("product_url", productUrl.trim())
-                }
-                if (!email.isNullOrBlank()) {
-                    put("email", email.trim())
-                }
+                if (!productUrl.isNullOrBlank()) put("product_url", productUrl.trim())
+                if (!email.isNullOrBlank()) put("email", email.trim())
+                if (!exactVariant.isNullOrBlank()) put("exact_variant", exactVariant.trim())
+                if (!exactModel.isNullOrBlank()) put("exact_model", exactModel.trim())
+                if (currentPrice != null && currentPrice > 0.0) put("current_price", currentPrice)
+                if (!currentSource.isNullOrBlank()) put("current_source", currentSource.trim())
             }
 
             OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { writer ->
@@ -504,8 +607,53 @@ object ShopAssistApiClient {
                 val responseText = conn.inputStream.bufferedReader().use { it.readText() }
                 val json = JSONObject(responseText)
                 val alertObj = json.optJSONObject("alert") ?: JSONObject()
-                val created = parsePriceAlertItem(alertObj)
-                Result.success(created)
+                Result.success(parsePriceAlertItem(alertObj))
+            } else {
+                val errorText = conn.errorStream?.bufferedReader()?.use { it.readText() } ?: "HTTP $code"
+                Result.failure(parseApiHttpException(code, errorText))
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updatePriceAlert(
+        serverUrl: String,
+        alertId: Int,
+        targetPrice: Double,
+        store: String,
+        exactVariant: String? = null,
+        productUrl: String? = null
+    ): Result<PriceAlertItem> = withContext(Dispatchers.IO) {
+        try {
+            val endpoint = "${normalizeBaseUrl(serverUrl)}/api/price-alerts/$alertId"
+            val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                requestMethod = "PUT"
+                connectTimeout = CONNECT_TIMEOUT_MS
+                readTimeout = 20000
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                setRequestProperty("Accept", "application/json")
+            }
+
+            val payload = JSONObject().apply {
+                put("target_price", targetPrice)
+                put("store", store.trim())
+                put("exact_variant", exactVariant?.trim() ?: "")
+                put("product_url", productUrl?.trim() ?: "")
+            }
+
+            OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { writer ->
+                writer.write(payload.toString())
+                writer.flush()
+            }
+
+            val code = conn.responseCode
+            if (code in 200..299) {
+                val responseText = conn.inputStream.bufferedReader().use { it.readText() }
+                val json = JSONObject(responseText)
+                val alertObj = json.optJSONObject("alert") ?: JSONObject()
+                Result.success(parsePriceAlertItem(alertObj, alertId))
             } else {
                 val errorText = conn.errorStream?.bufferedReader()?.use { it.readText() } ?: "HTTP $code"
                 Result.failure(parseApiHttpException(code, errorText))
@@ -521,7 +669,7 @@ object ShopAssistApiClient {
             val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 connectTimeout = CONNECT_TIMEOUT_MS
-                readTimeout = 30000
+                readTimeout = 35000
                 setRequestProperty("Accept", "application/json")
             }
 
@@ -532,6 +680,197 @@ object ShopAssistApiClient {
                 val msg = json.optSafeString("message") ?: "Price check completed."
                 val alertItem = json.optJSONObject("alert")?.let { parsePriceAlertItem(it, alertId) }
                 Result.success(Pair(msg, alertItem))
+            } else {
+                val errorText = conn.errorStream?.bufferedReader()?.use { it.readText() } ?: "HTTP $code"
+                Result.failure(parseApiHttpException(code, errorText))
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun checkDuePriceAlerts(
+        serverUrl: String,
+        minIntervalHours: Int = 6,
+        force: Boolean = false
+    ): Result<DueCheckResponse> = withContext(Dispatchers.IO) {
+        try {
+            val endpoint = "${normalizeBaseUrl(serverUrl)}/api/price-alerts/check-due"
+            val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = CONNECT_TIMEOUT_MS
+                readTimeout = 60000
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                setRequestProperty("Accept", "application/json")
+            }
+            val payload = JSONObject().apply {
+                put("min_interval_hours", minIntervalHours)
+                put("force", force)
+            }
+            OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { writer ->
+                writer.write(payload.toString())
+                writer.flush()
+            }
+
+            val code = conn.responseCode
+            if (code in 200..299) {
+                val responseText = conn.inputStream.bufferedReader().use { it.readText() }
+                val json = JSONObject(responseText)
+                val alertsArr = json.optJSONArray("alerts") ?: JSONArray()
+                val alertsList = ArrayList<PriceAlertItem>()
+                for (i in 0 until alertsArr.length()) {
+                    alertsList.add(parsePriceAlertItem(alertsArr.getJSONObject(i)))
+                }
+                val updates = json.optJSONArray("pending_updates").toUpdateEvents()
+                val summaryObj = json.optJSONObject("daily_summary")
+                val dailySummary = summaryObj?.let { s ->
+                    val bestDrop = s.optJSONObject("best_drop")
+                    DailyPriceSummary(
+                        date = s.optSafeString("date") ?: "",
+                        totalMonitored = s.optInt("total_monitored", alertsList.size),
+                        checkedNowCount = s.optInt("checked_now_count", 0),
+                        dropsCount = s.optInt("drops_count", 0),
+                        increasesCount = s.optInt("increases_count", 0),
+                        unchangedCount = s.optInt("unchanged_count", 0),
+                        unavailableCount = s.optInt("unavailable_count", 0),
+                        targetReachedCount = s.optInt("target_reached_count", 0),
+                        bestDropProduct = bestDrop?.optSafeString("product"),
+                        bestDropRetailer = bestDrop?.optSafeString("retailer"),
+                        bestDropDifference = bestDrop?.optSafeDouble("difference"),
+                        lastCheckedAt = s.optSafeString("last_checked_at")
+                    )
+                }
+                Result.success(
+                    DueCheckResponse(
+                        status = json.optSafeString("status") ?: "success",
+                        checkedCount = json.optInt("checked_count", 0),
+                        skippedCount = json.optInt("skipped_count", 0),
+                        minIntervalHours = json.optInt("min_interval_hours", minIntervalHours),
+                        lastCheckedAt = json.optSafeString("last_checked_at"),
+                        alerts = alertsList,
+                        pendingUpdates = updates,
+                        dailySummary = dailySummary
+                    )
+                )
+            } else {
+                val errorText = conn.errorStream?.bufferedReader()?.use { it.readText() } ?: "HTTP $code"
+                Result.failure(parseApiHttpException(code, errorText))
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun getPriceAlertHistory(serverUrl: String, alertId: Int): Result<PriceHistoryResponse> =
+        withContext(Dispatchers.IO) {
+            try {
+                val endpoint = "${normalizeBaseUrl(serverUrl)}/api/price-alerts/$alertId/history"
+                val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = CONNECT_TIMEOUT_MS
+                    readTimeout = 20000
+                    setRequestProperty("Accept", "application/json")
+                }
+
+                val code = conn.responseCode
+                if (code in 200..299) {
+                    val responseText = conn.inputStream.bufferedReader().use { it.readText() }
+                    val json = JSONObject(responseText)
+                    val alertObj = json.optJSONObject("alert") ?: JSONObject()
+                    val alertItem = parsePriceAlertItem(alertObj, alertId)
+                    val histArr = json.optJSONArray("history") ?: JSONArray()
+                    val entries = ArrayList<PriceHistoryEntry>(histArr.length())
+                    for (i in 0 until histArr.length()) {
+                        val h = histArr.getJSONObject(i)
+                        entries.add(
+                            PriceHistoryEntry(
+                                id = h.optInt("id", 0),
+                                alertId = h.optInt("alert_id", alertId),
+                                productId = h.optSafeString("product_id"),
+                                variant = h.optSafeString("variant"),
+                                retailer = h.optSafeString("retailer"),
+                                previousPrice = h.optSafePositiveDouble("previous_price"),
+                                price = h.optSafePositiveDouble("price"),
+                                currency = h.optSafeString("currency") ?: "INR",
+                                changeAmount = h.optSafeDouble("change_amount"),
+                                changePercent = h.optSafeDouble("change_percent"),
+                                outcome = h.optSafeString("outcome") ?: "initial",
+                                sourceUrl = h.optSafeHttpUrl("source_url"),
+                                verificationStatus = h.optSafeString("verification_status"),
+                                retrievedAt = h.optSafeString("retrieved_at")
+                            )
+                        )
+                    }
+                    val statsObj = json.optJSONObject("stats")
+                    val stats = PriceHistoryStats(
+                        totalObservations = statsObj?.optInt("total_observations", entries.size) ?: entries.size,
+                        verifiedObservations = statsObj?.optInt("verified_observations", 0) ?: 0,
+                        initialPrice = statsObj?.optSafePositiveDouble("initial_price"),
+                        latestPrice = statsObj?.optSafePositiveDouble("latest_price"),
+                        minPrice = statsObj?.optSafePositiveDouble("min_price"),
+                        maxPrice = statsObj?.optSafePositiveDouble("max_price")
+                    )
+                    Result.success(PriceHistoryResponse(alert = alertItem, history = entries, stats = stats))
+                } else {
+                    val errorText = conn.errorStream?.bufferedReader()?.use { it.readText() } ?: "HTTP $code"
+                    Result.failure(parseApiHttpException(code, errorText))
+                }
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+        }
+
+    suspend fun acknowledgePriceUpdates(
+        serverUrl: String,
+        eventIds: List<Int>,
+        action: String = "dismissed"
+    ): Result<Int> = withContext(Dispatchers.IO) {
+        if (eventIds.isEmpty()) return@withContext Result.success(0)
+        try {
+            val endpoint = "${normalizeBaseUrl(serverUrl)}/api/price-updates/acknowledge"
+            val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = CONNECT_TIMEOUT_MS
+                readTimeout = 15000
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                setRequestProperty("Accept", "application/json")
+            }
+            val payload = JSONObject().apply {
+                put("event_ids", JSONArray(eventIds))
+                put("action", action)
+            }
+            OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { writer ->
+                writer.write(payload.toString())
+                writer.flush()
+            }
+            val code = conn.responseCode
+            if (code in 200..299) {
+                val json = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+                Result.success(json.optInt("updated", 0))
+            } else {
+                val errorText = conn.errorStream?.bufferedReader()?.use { it.readText() } ?: "HTTP $code"
+                Result.failure(parseApiHttpException(code, errorText))
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun clearBackendCache(serverUrl: String): Result<String> = withContext(Dispatchers.IO) {
+        try {
+            val endpoint = "${normalizeBaseUrl(serverUrl)}/api/cache/clear"
+            val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = CONNECT_TIMEOUT_MS
+                readTimeout = 15000
+                setRequestProperty("Accept", "application/json")
+            }
+            val code = conn.responseCode
+            if (code in 200..299) {
+                val json = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+                Result.success(json.optSafeString("message") ?: "Cache cleared.")
             } else {
                 val errorText = conn.errorStream?.bufferedReader()?.use { it.readText() } ?: "HTTP $code"
                 Result.failure(parseApiHttpException(code, errorText))

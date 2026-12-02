@@ -108,6 +108,22 @@
                     android:ellipsize="end"
                     android:lineSpacingExtra="2dp"
                     android:text="Apple iPhone 15" />
+
+                <TextView
+                    android:id="@+id/tvProductVariantBadge"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="5dp"
+                    android:background="@drawable/bg_badge_neutral"
+                    android:textColor="@color/ink_text"
+                    android:textSize="11sp"
+                    android:textStyle="bold"
+                    android:paddingStart="8dp"
+                    android:paddingEnd="8dp"
+                    android:paddingTop="3dp"
+                    android:paddingBottom="3dp"
+                    android:visibility="gone"
+                    android:text="Variant: 128 GB" />
             </LinearLayout>
         </LinearLayout>
 
@@ -138,8 +154,18 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="2dp"
                 android:textColor="@color/muted_text"
-                android:textSize="11sp"
+                android:textSize="11.5sp"
                 android:text="Verified Price" />
+
+            <TextView
+                android:id="@+id/tvVariantComparisonNote"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:textColor="#315EEA"
+                android:textSize="11sp"
+                android:visibility="gone"
+                android:text="Comparing matching variant offers." />
 
             <TextView
                 android:id="@+id/tvProductRating"
@@ -151,12 +177,42 @@
                 android:text="Rating unavailable" />
         </LinearLayout>
 
+        <!-- Expandable Retailer Offers Section -->
+        <LinearLayout
+            android:id="@+id/llOffersWrapper"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:orientation="vertical"
+            android:visibility="gone">
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnToggleOffers"
+                style="@style/Widget.Material3.Button.TextButton"
+                android:layout_width="match_parent"
+                android:layout_height="42dp"
+                android:gravity="start|center_vertical"
+                android:paddingStart="4dp"
+                android:paddingEnd="4dp"
+                android:text="View all offers (2)"
+                android:textColor="@color/primary_blue"
+                android:textSize="12.5sp"
+                android:textStyle="bold" />
+
+            <LinearLayout
+                android:id="@+id/llExpandedOffersContainer"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:visibility="gone" />
+        </LinearLayout>
+
         <!-- Short Product Description / Best For -->
         <TextView
             android:id="@+id/tvProductDescription"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
+            android:layout_marginTop="10dp"
             android:textColor="@color/ink_text"
             android:textSize="13sp"
             android:lineSpacingExtra="3dp"
@@ -196,59 +252,59 @@
             android:layout_width="match_parent"
             android:layout_height="1dp"
             android:layout_marginTop="14dp"
-            android:layout_marginBottom="12dp"
+            android:layout_marginBottom="10dp"
             android:background="@color/divider_line" />
 
-        <!-- Actions: Set Alert, View Details, and Visit Retailer (when valid URL exists) -->
+        <!-- Spacious Two-Row Action Controls (Zero Label Clipping) -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:orientation="horizontal">
+            android:orientation="vertical">
 
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/btnSetAlert"
-                style="@style/Widget.Material3.Button.OutlinedButton"
-                android:layout_width="0dp"
-                android:layout_height="40dp"
-                android:layout_weight="1"
-                android:layout_marginEnd="4dp"
-                android:text="Alert"
-                android:textSize="11.5sp"
-                android:paddingStart="8dp"
-                android:paddingEnd="8dp"
-                app:icon="@drawable/ic_nav_alerts"
-                app:iconSize="14dp"
-                app:strokeColor="@color/primary_blue"
-                android:textColor="@color/primary_blue" />
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal">
 
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/btnViewDetails"
-                style="@style/Widget.Material3.Button.TonalButton"
-                android:layout_width="0dp"
-                android:layout_height="40dp"
-                android:layout_weight="1.2"
-                android:layout_marginStart="4dp"
-                android:layout_marginEnd="4dp"
-                android:text="View Details"
-                android:textSize="11.5sp"
-                android:paddingStart="8dp"
-                android:paddingEnd="8dp"
-                app:icon="@drawable/ic_info"
-                app:iconSize="14dp" />
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnSetAlert"
+                    style="@style/Widget.Material3.Button.OutlinedButton"
+                    android:layout_width="0dp"
+                    android:layout_height="44dp"
+                    android:layout_weight="1"
+                    android:layout_marginEnd="6dp"
+                    android:text="Track Price"
+                    android:textSize="12.5sp"
+                    android:maxLines="1"
+                    app:icon="@drawable/ic_nav_alerts"
+                    app:iconSize="15dp"
+                    app:strokeColor="@color/primary_blue"
+                    android:textColor="@color/primary_blue" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnViewDetails"
+                    style="@style/Widget.Material3.Button.TonalButton"
+                    android:layout_width="0dp"
+                    android:layout_height="44dp"
+                    android:layout_weight="1"
+                    android:layout_marginStart="6dp"
+                    android:text="View Details"
+                    android:textSize="12.5sp"
+                    android:maxLines="1"
+                    app:icon="@drawable/ic_info"
+                    app:iconSize="15dp" />
+            </LinearLayout>
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/btnBuyStore"
                 style="@style/Widget.Material3.Button"
-                android:layout_width="0dp"
-                android:layout_height="40dp"
-                android:layout_weight="1.25"
-                android:layout_marginStart="4dp"
+                android:layout_width="match_parent"
+                android:layout_height="44dp"
+                android:layout_marginTop="8dp"
                 android:text="Visit Retailer"
-                android:textSize="11.5sp"
-                android:paddingStart="8dp"
-                android:paddingEnd="8dp"
+                android:textSize="13sp"
                 app:icon="@drawable/ic_open_in_new"
-                app:iconSize="14dp"
+                app:iconSize="16dp"
                 app:iconTint="#FFFFFF"
                 app:backgroundTint="@color/primary_blue"
                 android:textColor="#FFFFFF" />

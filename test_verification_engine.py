@@ -441,6 +441,267 @@ class VerificationEngineTests(unittest.TestCase):
             self.assertTrue(h_json["database_connected"])
             self.assertEqual(h_json["max_price_alerts"], 7)
 
+    # 14. Strict retailer filter across All Stores, Amazon India, Flipkart, Croma, Reliance Digital, Vijay Sales
+    def test_14_canonical_retailer_filtering_zero_leakage(self):
+        s_amz = make_source(
+            "Apple iPhone 15 (128 GB) - Black",
+            "https://www.amazon.in/dp/B0CHX1W1XY",
+            "Apple iPhone 15 128 GB Black ₹61,990 A16 Bionic 6.1-inch Super Retina XDR",
+            source_name="Amazon India",
+            tier="retailer",
+        )
+        s_flp = make_source(
+            "Apple iPhone 15 (Black, 128 GB)",
+            "https://www.flipkart.com/apple-iphone-15-black-128-gb/p/itm1",
+            "Apple iPhone 15 Black 128 GB ₹58,999 ★4.6 (2,200) A16 Bionic",
+            source_name="Flipkart",
+            tier="retailer",
+        )
+        s_croma = make_source(
+            "Apple iPhone 15 128GB Black",
+            "https://www.croma.com/apple-iphone-15-128gb-black/p/300652",
+            "Apple iPhone 15 128 GB ₹64,900",
+            source_name="Croma",
+            tier="retailer",
+        )
+        s_rel = make_source(
+            "Apple iPhone 15 128GB Black",
+            "https://www.reliancedigital.in/apple-iphone-15-128gb/p/494267",
+            "Apple iPhone 15 128 GB ₹63,990",
+            source_name="Reliance Digital",
+            tier="retailer",
+        )
+        s_vj = make_source(
+            "Apple iPhone 15 128GB",
+            "https://www.vijaysales.com/apple-iphone-15-128gb/25420",
+            "Apple iPhone 15 128 GB ₹62,490",
+            source_name="Vijay Sales",
+            tier="retailer",
+        )
+        s_91 = make_source(
+            "Apple iPhone 15 Price in India & Specs",
+            "https://www.91mobiles.com/apple-iphone-15-price-in-india",
+            "Flipkart ₹57,999 Amazon ₹60,999 Croma ₹64,900 128 GB",
+            source_name="91mobiles",
+            tier="reputable_tech",
+        )
+        provider = MockSearchProvider(lambda q, *a, **k: ([s_amz, s_flp, s_croma, s_rel, s_vj, s_91], []))
+        gemini = FakeGeminiClient(response_dict={
+            "comparison_summary": "Verified offers across retailers.",
+            "products": [{
+                "brand": "Apple",
+                "model": "iPhone 15",
+                "title": "Apple iPhone 15",
+                "category": "Smartphone",
+                "fact_claims": {
+                    "brand": {"value": "Apple", "source_url": s_flp.url},
+                    "model": {"value": "iPhone 15", "source_url": s_flp.url},
+                },
+            }],
+        })
+
+        p_all, _ = ve.run_verified_product_research("Apple iPhone 15 128 GB", "All Stores", provider=provider, gemini_client=gemini)
+        all_offers = p_all["items"][0]["retailer_offers"]
+        self.assertGreaterEqual(len(all_offers), 5)
+        # Indirect 91mobiles offers must NOT be tagged as direct retailers
+        indirect = [o for o in all_offers if not o["direct_retailer"]]
+        self.assertTrue(all(o["verification_status"] == "PARTIALLY_VERIFIED" for o in indirect))
+
+        for store_name, expected_id in [
+            ("Amazon India", "amazon_india"),
+            ("Flipkart", "flipkart"),
+            ("Croma", "croma"),
+            ("Reliance Digital", "reliance_digital"),
+            ("Vijay Sales", "vijay_sales"),
+        ]:
+            ve.clear_verification_caches()
+            res, _ = ve.run_verified_product_research("Apple iPhone 15 128 GB", store_name, provider=provider, gemini_client=gemini)
+            offers = res["items"][0]["retailer_offers"]
+            self.assertEqual(len(offers), 1, f"Expected exact 1 direct offer for {store_name}, got {offers}")
+            self.assertEqual(offers[0]["retailer_id"], expected_id)
+            self.assertTrue(offers[0]["direct_retailer"])
+
+        # Store with no offers returns 0 offers and unavailable price (never leaks other stores!)
+        ve.clear_verification_caches()
+        res_empty, _ = ve.run_verified_product_research("Apple iPhone 15 128 GB", "Tata CLiQ", provider=provider, gemini_client=gemini)
+        self.assertEqual(len(res_empty["items"][0]["retailer_offers"]), 0)
+        self.assertEqual(res_empty["items"][0]["price_status"], "unavailable")
+
+    # 15. Strict storage/RAM/colour matching & never blending different variants into one range
+    def test_15_strict_variant_matching_and_no_blended_ranges(self):
+        ok_128, _ = ve.evaluate_candidate_match("Apple iPhone 15 128 GB Blue", "Apple iPhone 15 (Blue, 128 GB)", "", "https://www.flipkart.com/p/1")
+        self.assertTrue(ok_128)
+        ok_256, reason_256 = ve.evaluate_candidate_match("Apple iPhone 15 128 GB Blue", "Apple iPhone 15 (Blue, 256 GB)", "", "https://www.flipkart.com/p/2")
+        self.assertFalse(ok_256)
+        self.assertIn("storage_mismatch", reason_256)
+
+        ok_pink, reason_col = ve.evaluate_candidate_match("Apple iPhone 15 128 GB Blue", "Apple iPhone 15 (Pink, 128 GB)", "", "https://www.flipkart.com/p/3")
+        self.assertFalse(ok_pink)
+        self.assertIn("colour_mismatch", reason_col)
+
+        # When search is "Apple iPhone 15" (no storage specified), 128 GB and 512 GB offers must NOT blend into ₹54,999 – ₹89,900
+        s128 = make_source("Apple iPhone 15 (Black, 128 GB)", "https://www.flipkart.com/iphone-15-128", "Apple iPhone 15 128 GB ₹54,999", "Flipkart", "retailer")
+        s512 = make_source("Apple iPhone 15 (Black, 512 GB)", "https://www.croma.com/iphone-15-512", "Apple iPhone 15 512 GB ₹89,900", "Croma", "retailer")
+        p = MockSearchProvider(lambda q, *a, **k: ([s128, s512], []))
+        gemini = FakeGeminiClient(response_dict={
+            "comparison_summary": "iPhone 15 offers.",
+            "products": [{"brand": "Apple", "model": "iPhone 15", "title": "Apple iPhone 15", "fact_claims": {"brand": {"value": "Apple", "source_url": s128.url}}}],
+        })
+        payload, _ = ve.run_verified_product_research("Apple iPhone 15", provider=p, gemini_client=gemini)
+        item = payload["items"][0]
+        self.assertEqual(item["lowest_verified_price"], 54999.0)
+        self.assertEqual(item["highest_verified_price"], 54999.0)
+        self.assertNotIn("₹89,900", item["price"])
+        self.assertIsNotNone(item["variant_comparison_note"])
+
+    # 16. Discovery query parsing & natural language comparison parsing
+    def test_16_discovery_and_comparison_intent_parsing(self):
+        cmp_intent = ve.parse_query_intent("Compare iPhone 15 and Samsung Galaxy S24")
+        self.assertEqual(cmp_intent["query_type"], "product_comparison")
+        self.assertEqual(cmp_intent["targets"], ["Apple iPhone 15", "Samsung Galaxy S24"])
+
+        disc_hp = ve.parse_query_intent("Best headphones under ₹3,000")
+        self.assertEqual(disc_hp["query_type"], "product_discovery")
+        self.assertEqual(disc_hp["max_budget_inr"], 3000.0)
+
+        disc_lap = ve.parse_query_intent("Best laptops for coding under ₹60,000")
+        self.assertEqual(disc_lap["query_type"], "product_discovery")
+        self.assertEqual(disc_lap["max_budget_inr"], 60000.0)
+
+        # Discovery end-to-end with verified budget product
+        s_boat = make_source(
+            "boAt Rockerz 450 Bluetooth On Ear Headphones",
+            "https://www.amazon.in/dp/boat-rockerz-450",
+            "boAt Rockerz 450 Wireless Headphones ₹1,499 ★4.2 (15,000)",
+            source_name="Amazon India",
+            tier="retailer",
+        )
+        p = MockSearchProvider(lambda q, *a, **k: ([s_boat], []))
+        gemini = FakeGeminiClient(response_dict={
+            "comparison_summary": "boAt Rockerz 450 fits well under ₹3,000.",
+            "products": [{"brand": "boAt", "model": "Rockerz 450", "title": "boAt Rockerz 450", "category": "Headphones"}],
+        })
+        payload, status = ve.run_verified_product_research("Best headphones under ₹3,000", provider=p, gemini_client=gemini)
+        self.assertEqual(status, 200)
+        self.assertEqual(payload["query_type"], "product_discovery")
+        self.assertEqual(payload["items"][0]["numeric_price"], 1499.0)
+
+    # 17. Full Price Alert lifecycle: create, edit, check decrease/increase/unchanged/unavailable, history, check-due, duplicate suppression, persistence
+    def test_17_price_alerts_history_updates_and_persistence(self):
+        import tempfile
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp_db = Path(tmpdir) / "test_alerts.sqlite3"
+            with patch.object(backend, "DATABASE_PATH", tmp_db):
+                backend.initialize_alert_db()
+                client = backend.app.test_client()
+
+                # 1. Create alert with initial verified price
+                resp_create = client.post("/api/price-alerts", json={
+                    "product": "Apple iPhone 15 128 GB",
+                    "target_price": 55000,
+                    "store": "Flipkart",
+                    "exact_variant": "128 GB",
+                    "current_price": 60000,
+                    "current_source": "Flipkart",
+                    "product_url": "https://www.flipkart.com/iphone-15",
+                })
+                self.assertEqual(resp_create.status_code, 201)
+                alert = resp_create.get_json()["alert"]
+                aid = alert["id"]
+                self.assertEqual(alert["initial_verified_price"], 60000.0)
+                self.assertEqual(alert["exact_variant"], "128 GB")
+
+                # 2. Edit alert target price via PATCH
+                resp_patch = client.patch(f"/api/price-alerts/{aid}", json={"target_price": 56000})
+                self.assertEqual(resp_patch.status_code, 200)
+                self.assertEqual(resp_patch.get_json()["alert"]["target_price"], 56000.0)
+
+                # 3. Simulated price DECREASE (60000 -> 54999 <= target 56000 -> target_reached)
+                with patch.object(backend, "fetch_shopping_price", return_value={
+                    "price": 54999.0, "source": "Flipkart", "title": "Apple iPhone 15 (128 GB)",
+                    "url": "https://www.flipkart.com/iphone-15", "retrieved_at": "2026-12-02T06:00:00+00:00",
+                    "verification_status": "VERIFIED",
+                }):
+                    r_dec = client.post(f"/api/price-alerts/{aid}/check").get_json()
+                self.assertEqual(r_dec["outcome"], "decreased")
+                self.assertEqual(r_dec["difference"], -5001.0)
+                self.assertTrue(r_dec["alert"]["alerted"])
+                self.assertIsNotNone(r_dec["event"])
+                ev_id_1 = r_dec["event"]["id"]
+
+                # 4. Simulated price UNCHANGED (54999 -> 54999)
+                with patch.object(backend, "fetch_shopping_price", return_value={
+                    "price": 54999.0, "source": "Flipkart", "title": "Apple iPhone 15 (128 GB)",
+                    "url": "https://www.flipkart.com/iphone-15", "retrieved_at": "2026-12-02T07:00:00+00:00",
+                    "verification_status": "VERIFIED",
+                }):
+                    r_unch = client.post(f"/api/price-alerts/{aid}/check").get_json()
+                self.assertEqual(r_unch["outcome"], "unchanged")
+                # Duplicate target_reached event must NOT be emitted when price didn't change
+                self.assertIsNone(r_unch["event"])
+
+                # 5. Simulated price INCREASE (54999 -> 57500)
+                with patch.object(backend, "fetch_shopping_price", return_value={
+                    "price": 57500.0, "source": "Flipkart", "title": "Apple iPhone 15 (128 GB)",
+                    "url": "https://www.flipkart.com/iphone-15", "retrieved_at": "2026-12-02T08:00:00+00:00",
+                    "verification_status": "VERIFIED",
+                }):
+                    r_inc = client.post(f"/api/price-alerts/{aid}/check").get_json()
+                self.assertEqual(r_inc["outcome"], "increased")
+                self.assertEqual(r_inc["difference"], 2501.0)
+                self.assertIsNotNone(r_inc["event"])
+
+                # 6. Simulated UNAVAILABLE check must NEVER be recorded as unchanged or overwrite last_verified_price
+                with patch.object(backend, "fetch_shopping_price", side_effect=LookupError("Listing out of stock")):
+                    r_unav = client.post(f"/api/price-alerts/{aid}/check").get_json()
+                self.assertEqual(r_unav["outcome"], "unavailable")
+                self.assertEqual(r_unav["alert"]["last_verified_price"], 57500.0)
+                self.assertEqual(r_unav["alert"]["last_check_status"], "unavailable")
+
+                # 7. Price history reflects all 5 observations accurately
+                hist_json = client.get(f"/api/price-alerts/{aid}/history").get_json()
+                self.assertEqual(hist_json["stats"]["total_observations"], 5)
+                self.assertEqual(hist_json["stats"]["verified_observations"], 4)
+                self.assertEqual(hist_json["stats"]["min_price"], 54999.0)
+                self.assertEqual(hist_json["stats"]["max_price"], 60000.0)
+                outcomes = [h["outcome"] for h in hist_json["history"]]
+                self.assertIn("unavailable", outcomes)
+                self.assertIn("decreased", outcomes)
+                self.assertIn("increased", outcomes)
+
+                # 8. Check-due respects cooldown (force=False skips recently checked alert!)
+                due_skip = client.post("/api/price-alerts/check-due", json={"min_interval_hours": 6, "force": False}).get_json()
+                self.assertEqual(due_skip["checked_count"], 0)
+                self.assertEqual(due_skip["skipped_count"], 1)
+
+                # 9. Acknowledge update event prevents re-display
+                pending_before = due_skip["pending_updates"]
+                self.assertGreaterEqual(len(pending_before), 1)
+                ack_resp = client.post("/api/price-updates/acknowledge", json={"event_ids": [e["id"] for e in pending_before], "action": "dismissed"})
+                self.assertEqual(ack_resp.status_code, 200)
+                pending_after = client.get("/api/price-updates").get_json()["updates"]
+                self.assertEqual(len(pending_after), 0)
+
+                # 10. Simulate backend restart: re-initialize SQLite DB and verify persistence
+                backend.initialize_alert_db()
+                reloaded_alerts = client.get("/api/price-alerts").get_json()["alerts"]
+                self.assertEqual(len(reloaded_alerts), 1)
+                self.assertEqual(reloaded_alerts[0]["last_verified_price"], 57500.0)
+                reloaded_hist = client.get(f"/api/price-alerts/{aid}/history").get_json()
+                self.assertEqual(reloaded_hist["stats"]["total_observations"], 5)
+
+                # 11. Cache clear endpoint
+                clr_resp = client.post("/api/cache/clear")
+                self.assertEqual(clr_resp.status_code, 200)
+                self.assertEqual(clr_resp.get_json()["status"], "success")
+
+                # 12. Delete alert cleans up history & events
+                del_resp = client.delete(f"/api/price-alerts/{aid}")
+                self.assertEqual(del_resp.status_code, 200)
+                self.assertEqual(client.get("/api/price-alerts").get_json()["alerts"], [])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

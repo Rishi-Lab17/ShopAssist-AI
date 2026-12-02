@@ -11,6 +11,7 @@
         android:padding="20dp">
 
         <TextView
+            android:id="@+id/tvCreateAlertDialogTitle"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:text="Create Price-Drop Alert"
@@ -19,10 +20,11 @@
             android:textStyle="bold" />
 
         <TextView
+            android:id="@+id/tvCreateAlertDialogSubtitle"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
-            android:text="Set a target price and check live store prices anytime."
+            android:text="Track verified prices in-app when you reopen ShopAssist or run a manual check."
             android:textColor="@color/muted_text"
             android:textSize="13sp" />
 
@@ -40,6 +42,23 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:inputType="textCapWords"
+                android:textColor="@color/ink_text" />
+        </com.google.android.material.textfield.TextInputLayout>
+
+        <!-- Exact Variant (Optional, Recommended) -->
+        <com.google.android.material.textfield.TextInputLayout
+            android:id="@+id/tilAlertVariant"
+            style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:hint="Exact Variant (e.g. 128 GB, Black)">
+
+            <com.google.android.material.textfield.TextInputEditText
+                android:id="@+id/etAlertVariant"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:inputType="text"
                 android:textColor="@color/ink_text" />
         </com.google.android.material.textfield.TextInputLayout>
 
@@ -68,7 +87,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="12dp"
-            android:hint="Target Store">
+            android:hint="Preferred Retailer">
 
             <AutoCompleteTextView
                 android:id="@+id/actvAlertStore"
@@ -96,14 +115,14 @@
                 android:textColor="@color/ink_text" />
         </com.google.android.material.textfield.TextInputLayout>
 
-        <!-- Email (Optional) -->
+        <!-- Optional Note / Email (Kept Optional) -->
         <com.google.android.material.textfield.TextInputLayout
             android:id="@+id/tilAlertEmail"
             style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="12dp"
-            android:hint="Notification Email (Optional)">
+            android:hint="Reference Email (Optional)">
 
             <com.google.android.material.textfield.TextInputEditText
                 android:id="@+id/etAlertEmail"

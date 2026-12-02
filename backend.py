@@ -23,6 +23,8 @@ from verification_engine import (
     ProviderNetworkError,
     ProviderQuotaError,
     ProviderTimeoutError,
+    clear_verification_caches,
+    extract_variant_attributes,
     run_verified_product_research,
     select_search_provider,
     verify_price_for_alert,
@@ -289,14 +291,91 @@ def initialize_alert_db():
                 """CREATE UNIQUE INDEX IF NOT EXISTS idx_price_alerts_product_store
                    ON price_alerts(LOWER(product), store);"""
             )
-            try:
-                connection.execute("ALTER TABLE price_alerts ADD COLUMN email TEXT;")
-            except sqlite3.OperationalError:
-                pass
-            try:
-                connection.execute("ALTER TABLE price_alerts ADD COLUMN failure_count INTEGER NOT NULL DEFAULT 0;")
-            except sqlite3.OperationalError:
-                pass
+            alter_statements = [
+                "ALTER TABLE price_alerts ADD COLUMN email TEXT;",
+                "ALTER TABLE price_alerts ADD COLUMN failure_count INTEGER NOT NULL DEFAULT 0;",
+                "ALTER TABLE price_alerts ADD COLUMN product_id TEXT;",
+                "ALTER TABLE price_alerts ADD COLUMN exact_model TEXT;",
+                "ALTER TABLE price_alerts ADD COLUMN exact_variant TEXT;",
+                "ALTER TABLE price_alerts ADD COLUMN initial_verified_price REAL;",
+                "ALTER TABLE price_alerts ADD COLUMN last_verified_price REAL;",
+                "ALTER TABLE price_alerts ADD COLUMN last_check_status TEXT;",
+                "ALTER TABLE price_alerts ADD COLUMN last_displayed_update_id INTEGER;",
+                "ALTER TABLE price_alerts ADD COLUMN updated_at TEXT;",
+            ]
+            for stmt in alter_statements:
+                try:
+                    connection.execute(stmt)
+                except sqlite3.OperationalError:
+                    pass
+
+            # Non-destructive backfill for existing alerts
+            connection.execute(
+                """UPDATE price_alerts
+                   SET initial_verified_price = COALESCE(initial_verified_price, current_price),
+                       last_verified_price = COALESCE(last_verified_price, current_price),
+                       exact_model = COALESCE(exact_model, current_title, product),
+                       updated_at = COALESCE(updated_at, last_checked, created_at)
+                   WHERE initial_verified_price IS NULL
+                      OR last_verified_price IS NULL
+                      OR exact_model IS NULL"""
+            )
+
+            connection.execute(
+                """CREATE TABLE IF NOT EXISTS price_history (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    alert_id INTEGER NOT NULL,
+                    product_id TEXT,
+                    variant TEXT,
+                    retailer TEXT,
+                    previous_price REAL,
+                    price REAL,
+                    currency TEXT NOT NULL DEFAULT 'INR',
+                    change_amount REAL,
+                    change_percent REAL,
+                    outcome TEXT NOT NULL,
+                    source_url TEXT,
+                    verification_status TEXT,
+                    retrieved_at TEXT NOT NULL
+                )"""
+            )
+            connection.execute(
+                """CREATE INDEX IF NOT EXISTS idx_price_history_alert_time
+                   ON price_history(alert_id, retrieved_at DESC);"""
+            )
+
+            connection.execute(
+                """CREATE TABLE IF NOT EXISTS price_update_events (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    alert_id INTEGER NOT NULL,
+                    product TEXT NOT NULL,
+                    variant TEXT,
+                    retailer TEXT,
+                    previous_price REAL,
+                    current_price REAL,
+                    difference REAL,
+                    target_price REAL NOT NULL,
+                    target_reached INTEGER NOT NULL DEFAULT 0,
+                    outcome TEXT NOT NULL,
+                    source_name TEXT,
+                    source_url TEXT,
+                    checked_at TEXT NOT NULL,
+                    displayed_at TEXT,
+                    dismissed_at TEXT
+                )"""
+            )
+            connection.execute(
+                """CREATE INDEX IF NOT EXISTS idx_price_update_events_alert_time
+                   ON price_update_events(alert_id, checked_at DESC);"""
+            )
+
+            connection.execute(
+                """CREATE TABLE IF NOT EXISTS app_meta (
+                    key TEXT PRIMARY KEY,
+                    value TEXT
+                )"""
+            )
+
             # Reset any alerts that were left in 'checking' status before an abrupt restart
             connection.execute(
                 "UPDATE price_alerts SET status = 'waiting' WHERE status = 'checking'"
@@ -306,15 +385,25 @@ def initialize_alert_db():
             connection.close()
 
 
-def serialize_alert(row):
+def serialize_alert(row, history_count: int | None = None):
     keys = row.keys() if hasattr(row, "keys") else ()
-    return {
+    cur_price = row["current_price"]
+    last_verified = row["last_verified_price"] if "last_verified_price" in keys else cur_price
+    init_verified = row["initial_verified_price"] if "initial_verified_price" in keys else cur_price
+    out = {
         "id": row["id"],
         "product": row["product"],
+        "product_id": row["product_id"] if "product_id" in keys else None,
+        "exact_model": (row["exact_model"] if "exact_model" in keys else None) or row["current_title"] or row["product"],
+        "exact_variant": row["exact_variant"] if "exact_variant" in keys else None,
         "title": row["current_title"] or row["product"],
         "target_price": row["target_price"],
         "store": row["store"],
-        "current_price": row["current_price"],
+        "current_price": cur_price,
+        "initial_verified_price": init_verified,
+        "last_verified_price": last_verified,
+        "last_check_status": row["last_check_status"] if "last_check_status" in keys else None,
+        "last_displayed_update_id": row["last_displayed_update_id"] if "last_displayed_update_id" in keys else None,
         "current_source": row["current_source"],
         "current_title": row["current_title"],
         "product_url": row["product_url"],
@@ -325,7 +414,53 @@ def serialize_alert(row):
         "alerted_at": row["alerted_at"],
         "last_error": row["last_error"],
         "created_at": row["created_at"] if "created_at" in keys else None,
+        "updated_at": row["updated_at"] if "updated_at" in keys else None,
         "email": row["email"] if "email" in keys else None,
+    }
+    if history_count is not None:
+        out["history_count"] = history_count
+    elif "history_count" in keys:
+        out["history_count"] = row["history_count"]
+    return out
+
+
+def serialize_history_row(row):
+    return {
+        "id": row["id"],
+        "alert_id": row["alert_id"],
+        "product_id": row["product_id"],
+        "variant": row["variant"],
+        "retailer": row["retailer"],
+        "previous_price": row["previous_price"],
+        "price": row["price"],
+        "currency": row["currency"],
+        "change_amount": row["change_amount"],
+        "change_percent": row["change_percent"],
+        "outcome": row["outcome"],
+        "source_url": row["source_url"],
+        "verification_status": row["verification_status"],
+        "retrieved_at": row["retrieved_at"],
+    }
+
+
+def serialize_update_event(row):
+    return {
+        "id": row["id"],
+        "alert_id": row["alert_id"],
+        "product": row["product"],
+        "variant": row["variant"],
+        "retailer": row["retailer"],
+        "previous_price": row["previous_price"],
+        "current_price": row["current_price"],
+        "difference": row["difference"],
+        "target_price": row["target_price"],
+        "target_reached": bool(row["target_reached"]),
+        "outcome": row["outcome"],
+        "source_name": row["source_name"],
+        "source_url": row["source_url"],
+        "checked_at": row["checked_at"],
+        "displayed_at": row["displayed_at"],
+        "dismissed_at": row["dismissed_at"],
     }
 
 
@@ -496,13 +631,14 @@ def classify_gemini_api_error(exc: errors.APIError, grounding_requested: bool = 
     )
 
 
-def fetch_shopping_price(product, store, target_price=None):
+def fetch_shopping_price(product, store, target_price=None, exact_variant=None):
     """Retrieve a real, verified retailer price via the configured web/shopping search provider."""
     try:
         return verify_price_for_alert(
             product=product,
             store=store,
             target_price=target_price,
+            exact_variant=exact_variant,
         )
     except ProviderAuthError as exc:
         raise PermissionError(str(exc)) from exc
@@ -514,89 +650,265 @@ def fetch_shopping_price(product, store, target_price=None):
         raise RuntimeError(f"429 {exc}") from exc
 
 
-def record_price_check_failure(alert_id, now, next_check, err_msg, is_transient=False):
+def record_price_check_failure(alert_id, now, next_check, err_msg, is_transient=False, row=None):
+    iso_now = now.isoformat()
+    prev_price = None
+    variant = None
+    product_id = None
+    if row is not None:
+        keys = row.keys() if hasattr(row, "keys") else ()
+        prev_price = row["last_verified_price"] if ("last_verified_price" in keys and row["last_verified_price"] is not None) else row["current_price"]
+        variant = row["exact_variant"] if "exact_variant" in keys else None
+        product_id = row["product_id"] if "product_id" in keys else None
+
     with open_alert_db() as connection:
         if is_transient:
             connection.execute(
-                """UPDATE price_alerts SET status = 'check_failed', last_checked = ?,
-                   next_check = ?, last_error = ?, failure_count = COALESCE(failure_count, 0) + 1
+                """UPDATE price_alerts SET status = 'check_failed', last_check_status = 'unavailable',
+                   last_checked = ?, next_check = ?, updated_at = ?, last_error = ?,
+                   failure_count = COALESCE(failure_count, 0) + 1
                    WHERE id = ?""",
-                (now.isoformat(), next_check, err_msg, alert_id),
+                (iso_now, next_check, iso_now, err_msg, alert_id),
             )
         else:
             connection.execute(
-                """UPDATE price_alerts SET status = 'check_failed', last_checked = ?,
-                   next_check = ?, last_error = ? WHERE id = ?""",
-                (now.isoformat(), next_check, err_msg, alert_id),
+                """UPDATE price_alerts SET status = 'check_failed', last_check_status = 'unavailable',
+                   last_checked = ?, next_check = ?, updated_at = ?, last_error = ?
+                   WHERE id = ?""",
+                (iso_now, next_check, iso_now, err_msg, alert_id),
             )
+        # Never record an unavailable price as unchanged; record transparent unavailable observation
+        connection.execute(
+            """INSERT INTO price_history
+               (alert_id, product_id, variant, retailer, previous_price, price, currency,
+                change_amount, change_percent, outcome, source_url, verification_status, retrieved_at)
+               VALUES (?, ?, ?, NULL, ?, NULL, 'INR', NULL, NULL, 'unavailable', NULL, 'UNAVAILABLE', ?)""",
+            (alert_id, product_id, variant, prev_price, iso_now),
+        )
 
 
-def check_price_alert(alert_id):
+def _insert_update_event_if_new(
+    connection,
+    *,
+    alert_id: int,
+    product: str,
+    variant: str | None,
+    retailer: str | None,
+    previous_price: float | None,
+    current_price: float | None,
+    difference: float | None,
+    target_price: float,
+    target_reached: bool,
+    outcome: str,
+    source_name: str | None,
+    source_url: str | None,
+    checked_at: str,
+) -> dict | None:
+    """Insert an in-app price update event while preventing duplicate identical events."""
+    latest = connection.execute(
+        """SELECT * FROM price_update_events
+           WHERE alert_id = ?
+           ORDER BY id DESC LIMIT 1""",
+        (alert_id,),
+    ).fetchone()
+    if latest is not None:
+        same_outcome = latest["outcome"] == outcome
+        same_curr = (latest["current_price"] == current_price)
+        same_prev = (latest["previous_price"] == previous_price)
+        same_target = bool(latest["target_reached"]) == bool(target_reached)
+        if same_outcome and same_curr and same_prev and same_target:
+            return None
+
+    cursor = connection.execute(
+        """INSERT INTO price_update_events
+           (alert_id, product, variant, retailer, previous_price, current_price, difference,
+            target_price, target_reached, outcome, source_name, source_url, checked_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        (
+            alert_id, product, variant, retailer, previous_price, current_price, difference,
+            target_price, int(bool(target_reached)), outcome, source_name, source_url, checked_at,
+        ),
+    )
+    ev_row = connection.execute(
+        "SELECT * FROM price_update_events WHERE id = ?", (cursor.lastrowid,)
+    ).fetchone()
+    return serialize_update_event(ev_row) if ev_row else None
+
+
+_due_check_lock = threading.Lock()
+
+
+def check_price_alert(alert_id, create_update_event: bool = True) -> dict:
     with open_alert_db() as connection:
         row = connection.execute(
             "SELECT * FROM price_alerts WHERE id = ?", (alert_id,)
         ).fetchone()
     if row is None:
-        return
+        return {"alert_id": alert_id, "outcome": "not_found"}
 
+    keys = row.keys() if hasattr(row, "keys") else ()
     now = utc_now()
+    iso_now = now.isoformat()
     next_check = (now + PRICE_CHECK_INTERVAL).isoformat()
-    # Calculate exponential retry backoff in hours for transient errors
     failures = 0
-    if hasattr(row, "keys") and "failure_count" in row.keys() and row["failure_count"]:
+    if "failure_count" in keys and row["failure_count"]:
         try:
             failures = int(row["failure_count"])
         except (ValueError, TypeError):
             failures = 0
-    # Exponential backoff: 1h -> 2h -> 4h -> 8h -> 16h, capped at 24h
     backoff_hours = min(24, 2 ** min(failures, 4))
     retry_check = (now + timedelta(hours=backoff_hours)).isoformat()
 
+    previous_price = (
+        row["last_verified_price"]
+        if ("last_verified_price" in keys and row["last_verified_price"] is not None)
+        else row["current_price"]
+    )
+    exact_variant = row["exact_variant"] if "exact_variant" in keys else None
+    product_id = row["product_id"] if "product_id" in keys else None
+
     try:
-        offer = fetch_shopping_price(row["product"], row["store"], target_price=row["target_price"])
-        target_reached = offer["price"] <= row["target_price"]
+        offer = fetch_shopping_price(
+            row["product"],
+            row["store"],
+            target_price=row["target_price"],
+            exact_variant=exact_variant,
+        )
+        new_price = float(offer["price"])
+        target_reached = new_price <= float(row["target_price"])
         alerted = target_reached
-        alerted_at = now.isoformat() if target_reached and not row["alerted"] else row["alerted_at"]
+        alerted_at = iso_now if target_reached and not row["alerted"] else row["alerted_at"]
         if not target_reached:
             alerted_at = None
+
+        if previous_price is not None and previous_price > 0:
+            diff = round(new_price - float(previous_price), 2)
+            pct = round((diff / float(previous_price)) * 100.0, 2)
+            if diff <= -0.01:
+                outcome = "decreased"
+            elif diff >= 0.01:
+                outcome = "increased"
+            else:
+                outcome = "unchanged"
+        else:
+            diff = None
+            pct = None
+            outcome = "initial"
+
+        resolved_variant = exact_variant or offer.get("variant")
+        event_payload = None
         with open_alert_db() as connection:
+            initial_price = (
+                row["initial_verified_price"]
+                if ("initial_verified_price" in keys and row["initial_verified_price"] is not None)
+                else new_price
+            )
             connection.execute(
                 """UPDATE price_alerts SET current_price = ?, current_source = ?,
                    current_title = ?, product_url = ?, status = ?, last_checked = ?,
                    next_check = ?, alerted = ?, alerted_at = ?, last_error = NULL,
-                   failure_count = 0
+                   failure_count = 0, initial_verified_price = ?, last_verified_price = ?,
+                   last_check_status = ?, exact_variant = COALESCE(exact_variant, ?),
+                   updated_at = ?
                    WHERE id = ?""",
                 (
-                    offer["price"], offer["source"], offer["title"], offer["url"],
+                    new_price, offer["source"], offer["title"], offer["url"],
                     "target_reached" if target_reached else "monitoring",
-                    now.isoformat(), next_check, int(alerted), alerted_at, alert_id,
+                    iso_now, next_check, int(alerted), alerted_at,
+                    initial_price, new_price, outcome, resolved_variant, iso_now, alert_id,
                 ),
             )
+            connection.execute(
+                """INSERT INTO price_history
+                   (alert_id, product_id, variant, retailer, previous_price, price, currency,
+                    change_amount, change_percent, outcome, source_url, verification_status, retrieved_at)
+                   VALUES (?, ?, ?, ?, ?, ?, 'INR', ?, ?, ?, ?, ?, ?)""",
+                (
+                    alert_id, product_id, resolved_variant, offer["source"], previous_price,
+                    new_price, diff, pct, outcome, offer["url"],
+                    offer.get("verification_status", "VERIFIED"), offer.get("retrieved_at") or iso_now,
+                ),
+            )
+            newly_reached_target = target_reached and not bool(row["alerted"])
+            should_emit_event = create_update_event and (
+                outcome in ("decreased", "increased") or newly_reached_target
+            )
+            if should_emit_event:
+                event_payload = _insert_update_event_if_new(
+                    connection,
+                    alert_id=alert_id,
+                    product=row["product"],
+                    variant=resolved_variant,
+                    retailer=offer["source"],
+                    previous_price=previous_price,
+                    current_price=new_price,
+                    difference=diff,
+                    target_price=float(row["target_price"]),
+                    target_reached=target_reached,
+                    outcome=outcome,
+                    source_name=offer["source"],
+                    source_url=offer["url"],
+                    checked_at=iso_now,
+                )
+
+        return {
+            "alert_id": alert_id,
+            "product": row["product"],
+            "variant": resolved_variant,
+            "outcome": outcome,
+            "previous_price": previous_price,
+            "current_price": new_price,
+            "difference": diff,
+            "change_percent": pct,
+            "target_price": float(row["target_price"]),
+            "target_reached": target_reached,
+            "retailer": offer["source"],
+            "source_url": offer["url"],
+            "checked_at": iso_now,
+            "event": event_payload,
+        }
     except LookupError as exc:
         err_msg = str(exc)
         app.logger.info("Price check lookup notice for alert %s: %s", alert_id, err_msg)
-        record_price_check_failure(alert_id, now, next_check, err_msg, is_transient=False)
+        record_price_check_failure(alert_id, now, next_check, err_msg, is_transient=False, row=row)
     except PermissionError as exc:
         err_msg = str(exc)
         app.logger.warning("Price check authorization failure for alert %s: %s", alert_id, err_msg)
-        record_price_check_failure(alert_id, now, next_check, err_msg, is_transient=False)
+        record_price_check_failure(alert_id, now, next_check, err_msg, is_transient=False, row=row)
     except (TimeoutError, requests.exceptions.Timeout):
-        err_msg = f"Connection timed out while checking current prices. Exponential retry in {backoff_hours}h."
+        err_msg = f"Connection timed out while checking current prices. Retry scheduled in {backoff_hours}h."
         app.logger.warning("Price check timed out for alert %s (backoff %sh)", alert_id, backoff_hours)
-        record_price_check_failure(alert_id, now, retry_check, err_msg, is_transient=True)
+        record_price_check_failure(alert_id, now, retry_check, err_msg, is_transient=True, row=row)
     except (ConnectionError, requests.exceptions.ConnectionError):
-        err_msg = f"Network connection unavailable during price check. Exponential retry in {backoff_hours}h."
+        err_msg = f"Network connection unavailable during price check. Retry scheduled in {backoff_hours}h."
         app.logger.warning("Network connection failed for alert %s (backoff %sh)", alert_id, backoff_hours)
-        record_price_check_failure(alert_id, now, retry_check, err_msg, is_transient=True)
+        record_price_check_failure(alert_id, now, retry_check, err_msg, is_transient=True, row=row)
     except Exception as exc:
         err_msg = str(exc) or "Price check failed. Review the product or store settings."
         app.logger.warning("Price check failed for alert %s (%s): %s", alert_id, type(exc).__name__, exc)
         is_rate_limit = "429" in err_msg or "rate limit" in err_msg.lower()
         if is_rate_limit:
-            err_msg = f"Rate limit encountered. Exponential retry in {backoff_hours}h."
-            record_price_check_failure(alert_id, now, retry_check, err_msg, is_transient=True)
+            err_msg = f"Rate limit encountered. Retry scheduled in {backoff_hours}h."
+            record_price_check_failure(alert_id, now, retry_check, err_msg, is_transient=True, row=row)
         else:
-            record_price_check_failure(alert_id, now, next_check, err_msg, is_transient=False)
+            record_price_check_failure(alert_id, now, next_check, err_msg, is_transient=False, row=row)
+
+    return {
+        "alert_id": alert_id,
+        "product": row["product"],
+        "variant": exact_variant,
+        "outcome": "unavailable",
+        "previous_price": previous_price,
+        "current_price": None,
+        "difference": None,
+        "target_price": float(row["target_price"]),
+        "target_reached": False,
+        "retailer": row["store"],
+        "source_url": row["product_url"],
+        "checked_at": iso_now,
+        "error": err_msg,
+        "event": None,
+    }
 
 
 def price_monitor_worker():
@@ -747,7 +1059,15 @@ def get_price_alerts():
     active_provider = select_search_provider()
     with open_alert_db() as connection:
         rows = connection.execute(
-            "SELECT * FROM price_alerts ORDER BY created_at DESC"
+            """SELECT pa.*,
+                      (SELECT COUNT(*) FROM price_history ph WHERE ph.alert_id = pa.id) AS history_count
+               FROM price_alerts pa
+               ORDER BY pa.created_at DESC"""
+        ).fetchall()
+        pending_updates = connection.execute(
+            """SELECT * FROM price_update_events
+               WHERE dismissed_at IS NULL
+               ORDER BY id DESC LIMIT 20"""
         ).fetchall()
     return jsonify({
         "configured": True,
@@ -758,6 +1078,8 @@ def get_price_alerts():
         "interval_hours": PRICE_CHECK_INTERVAL_HOURS,
         "max_alerts": MAX_PRICE_ALERTS,
         "alerts": [serialize_alert(row) for row in rows],
+        "pending_updates_count": len(pending_updates),
+        "pending_updates": [serialize_update_event(ev) for ev in pending_updates],
     })
 
 
@@ -768,7 +1090,6 @@ def create_price_alert():
         return jsonify({"message": "Please provide a product and target price."}), 400
     product = data.get("product") or data.get("title")
     if not isinstance(product, str) or not product.strip():
-        # Fall back to deriving query from product_url if title is absent
         raw_url = str(data.get("product_url") or "")
         if raw_url:
             path_segments = [p for p in urlparse(raw_url).path.split("/") if p and len(p) > 2]
@@ -791,16 +1112,20 @@ def create_price_alert():
         store = norm_store if norm_store in ALERT_STORES else "Any store"
 
     email = data.get("email")
-    if isinstance(email, str):
-        email = email.strip()[:120]
-    else:
-        email = None
+    email = email.strip()[:120] if isinstance(email, str) and email.strip() else None
 
     product_url = data.get("product_url")
-    if isinstance(product_url, str):
-        product_url = product_url.strip()
-    else:
-        product_url = None
+    product_url = product_url.strip() if isinstance(product_url, str) and product_url.strip() else None
+
+    clean_product = product.strip()
+    attrs = extract_variant_attributes(clean_product)
+    exact_variant = str(data.get("exact_variant") or data.get("variant") or "").strip()
+    if not exact_variant or exact_variant.lower() == "standard":
+        exact_variant = attrs["variant_label"] if attrs["variant_specified"] else None
+    exact_model = str(data.get("exact_model") or clean_product).strip()[:160]
+    product_id = str(data.get("product_id") or "").strip()[:100] or re.sub(
+        r"[^a-z0-9]+", "_", clean_product.lower()
+    ).strip("_")[:64]
 
     with open_alert_db() as connection:
         active_count = connection.execute(
@@ -808,16 +1133,16 @@ def create_price_alert():
         ).fetchone()[0]
         if active_count >= MAX_PRICE_ALERTS:
             return jsonify({
-                "message": f"This local setup supports up to {MAX_PRICE_ALERTS} daily price alerts. Remove one before adding another."
+                "message": f"This setup supports up to {MAX_PRICE_ALERTS} active price alerts. Remove one before adding another."
             }), 400
 
         existing = connection.execute(
             "SELECT id FROM price_alerts WHERE LOWER(product) = LOWER(?) AND store = ?",
-            (product.strip(), store),
+            (clean_product, store),
         ).fetchone()
         if existing:
             return jsonify({
-                "message": f"An active alert for '{product.strip()}' on {store} already exists."
+                "message": f"An active alert for '{clean_product}' on {store} already exists."
             }), 409
 
         now = utc_now().isoformat()
@@ -829,32 +1154,126 @@ def create_price_alert():
         except (TypeError, ValueError):
             current_price = None
 
-        initial_error = None
+        current_source = data.get("current_source")
+        current_source = str(current_source).strip()[:100] if isinstance(current_source, str) and current_source.strip() else None
+        init_status = "target_reached" if (current_price is not None and current_price <= target_price) else "waiting"
+        last_check_status = "initial" if current_price is not None else None
+
         try:
             cursor = connection.execute(
                 """INSERT INTO price_alerts
                    (product, target_price, store, current_price, current_source,
-                    product_url, email, status, next_check, created_at, last_error)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, 'waiting', ?, ?, ?)""",
+                    product_url, email, status, next_check, created_at, updated_at,
+                    last_error, product_id, exact_model, exact_variant,
+                    initial_verified_price, last_verified_price, last_check_status, alerted, alerted_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (
-                    product.strip(), target_price, store, current_price,
-                    data.get("current_source"), product_url, email, now, now,
-                    initial_error,
+                    clean_product, target_price, store, current_price,
+                    current_source, product_url, email, init_status, now, now, now,
+                    product_id, exact_model, exact_variant,
+                    current_price, current_price, last_check_status,
+                    int(init_status == "target_reached"), now if init_status == "target_reached" else None,
                 ),
             )
         except sqlite3.IntegrityError:
             return jsonify({
-                "message": f"An active alert for '{product.strip()}' on {store} already exists."
+                "message": f"An active alert for '{clean_product}' on {store} already exists."
             }), 409
         alert_id = cursor.lastrowid
+        if current_price is not None:
+            connection.execute(
+                """INSERT INTO price_history
+                   (alert_id, product_id, variant, retailer, previous_price, price, currency,
+                    change_amount, change_percent, outcome, source_url, verification_status, retrieved_at)
+                   VALUES (?, ?, ?, ?, NULL, ?, 'INR', NULL, NULL, 'initial', ?, 'VERIFIED', ?)""",
+                (alert_id, product_id, exact_variant, current_source or store, current_price, product_url, now),
+            )
         row = connection.execute(
-            "SELECT * FROM price_alerts WHERE id = ?", (alert_id,)
+            """SELECT pa.*,
+                      (SELECT COUNT(*) FROM price_history ph WHERE ph.alert_id = pa.id) AS history_count
+               FROM price_alerts pa WHERE pa.id = ?""",
+            (alert_id,),
         ).fetchone()
     return jsonify({
         "status": "success",
         "alert": serialize_alert(row),
-        "message": f"Alert for '{product.strip()}' created successfully. Tap Check Now to fetch a live verified price."
+        "message": f"Price alert for '{clean_product}' created successfully."
     }), 201
+
+
+@app.route("/api/price-alerts/<int:alert_id>", methods=["PUT", "PATCH"])
+def update_price_alert(alert_id):
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"message": "Please provide fields to update."}), 400
+
+    with open_alert_db() as connection:
+        existing = connection.execute(
+            "SELECT * FROM price_alerts WHERE id = ?", (alert_id,)
+        ).fetchone()
+        if not existing:
+            return jsonify({"message": "Price alert not found."}), 404
+
+        target_price = existing["target_price"]
+        if "target_price" in data and data["target_price"] is not None:
+            try:
+                target_price = float(data["target_price"])
+            except (TypeError, ValueError):
+                return jsonify({"message": "Enter a valid target price."}), 400
+            if not 0 < target_price <= 100_000_000:
+                return jsonify({"message": "Target price must be greater than zero."}), 400
+
+        store = existing["store"]
+        if "store" in data and data["store"] is not None:
+            store_raw = str(data["store"]).strip()
+            if store_raw in ALERT_STORES:
+                store = store_raw
+            else:
+                norm_store = normalize_store_name(store_raw)
+                store = norm_store if norm_store in ALERT_STORES else "Any store"
+
+        exact_variant = existing["exact_variant"] if "exact_variant" in existing.keys() else None
+        if "exact_variant" in data:
+            v = str(data.get("exact_variant") or "").strip()
+            exact_variant = v if v else None
+
+        product_url = existing["product_url"]
+        if "product_url" in data:
+            u = str(data.get("product_url") or "").strip()
+            product_url = u if u else None
+
+        now = utc_now().isoformat()
+        cur_price = existing["current_price"]
+        target_reached = cur_price is not None and float(cur_price) <= float(target_price)
+        new_status = "target_reached" if target_reached else (
+            "monitoring" if existing["status"] == "target_reached" else existing["status"]
+        )
+
+        try:
+            connection.execute(
+                """UPDATE price_alerts
+                   SET target_price = ?, store = ?, exact_variant = ?, product_url = ?,
+                       status = ?, alerted = ?, updated_at = ?
+                   WHERE id = ?""",
+                (target_price, store, exact_variant, product_url, new_status, int(target_reached), now, alert_id),
+            )
+        except sqlite3.IntegrityError:
+            return jsonify({
+                "message": f"An alert for '{existing['product']}' on {store} already exists."
+            }), 409
+
+        updated = connection.execute(
+            """SELECT pa.*,
+                      (SELECT COUNT(*) FROM price_history ph WHERE ph.alert_id = pa.id) AS history_count
+               FROM price_alerts pa WHERE pa.id = ?""",
+            (alert_id,),
+        ).fetchone()
+
+    return jsonify({
+        "status": "success",
+        "message": "Price alert updated.",
+        "alert": serialize_alert(updated),
+    }), 200
 
 
 @app.post("/api/price-alerts/<int:alert_id>/check")
@@ -866,15 +1285,18 @@ def check_price_alert_now(alert_id):
         if not row:
             return jsonify({"message": "Price alert not found."}), 404
 
-    # Execute check synchronously so the caller immediately receives verified results
+    check_result = {}
     try:
-        check_price_alert(alert_id)
+        check_result = check_price_alert(alert_id, create_update_event=True)
     except Exception as exc:
         app.logger.warning("On-demand check exception for alert %s: %s", alert_id, exc)
 
     with open_alert_db() as connection:
         updated_row = connection.execute(
-            "SELECT * FROM price_alerts WHERE id = ?", (alert_id,)
+            """SELECT pa.*,
+                      (SELECT COUNT(*) FROM price_history ph WHERE ph.alert_id = pa.id) AS history_count
+               FROM price_alerts pa WHERE pa.id = ?""",
+            (alert_id,),
         ).fetchone()
 
     if not updated_row:
@@ -882,10 +1304,15 @@ def check_price_alert_now(alert_id):
 
     alert_data = serialize_alert(updated_row)
     status_key = alert_data.get("status")
+    outcome = check_result.get("outcome", "unavailable")
     if status_key == "target_reached":
         msg = f"Target price reached! Verified price: ₹{alert_data.get('current_price'):,.2f} on {alert_data.get('current_source') or 'online store'}."
-    elif status_key == "check_failed":
-        msg = f"Notice: {alert_data.get('last_error') or 'Could not verify current price.'}"
+    elif outcome == "decreased":
+        msg = f"Price dropped! Now ₹{alert_data.get('current_price'):,.2f} on {alert_data.get('current_source') or 'online store'}."
+    elif outcome == "increased":
+        msg = f"Price increased to ₹{alert_data.get('current_price'):,.2f} on {alert_data.get('current_source') or 'online store'}."
+    elif status_key == "check_failed" or outcome == "unavailable":
+        msg = f"Notice: {alert_data.get('last_error') or 'Current verified price unavailable.'}"
     elif alert_data.get("current_price"):
         msg = f"Current price verified: ₹{alert_data.get('current_price'):,.2f} on {alert_data.get('current_source') or 'online store'}."
     else:
@@ -894,8 +1321,221 @@ def check_price_alert_now(alert_id):
     return jsonify({
         "status": "success",
         "message": msg,
-        "alert": alert_data
+        "outcome": outcome,
+        "previous_price": check_result.get("previous_price"),
+        "current_price": check_result.get("current_price"),
+        "difference": check_result.get("difference"),
+        "alert": alert_data,
+        "event": check_result.get("event"),
     }), 200
+
+
+@app.post("/api/price-alerts/check-due")
+def check_due_price_alerts():
+    """Check due active alerts on app open/reopen with cooldown & duplicate-execution protection."""
+    data = request.get_json(silent=True) or {}
+    try:
+        min_interval_hours = max(1, min(168, int(data.get("min_interval_hours", 6))))
+    except (TypeError, ValueError):
+        min_interval_hours = 6
+    force = bool(data.get("force", False))
+    requested_ids = data.get("alert_ids")
+
+    now = utc_now()
+    cutoff_iso = (now - timedelta(hours=min_interval_hours)).isoformat()
+
+    if not _due_check_lock.acquire(blocking=False):
+        with open_alert_db() as connection:
+            pending_rows = connection.execute(
+                "SELECT * FROM price_update_events WHERE dismissed_at IS NULL ORDER BY id DESC LIMIT 20"
+            ).fetchall()
+        return jsonify({
+            "status": "already_running",
+            "checked_count": 0,
+            "skipped_count": 0,
+            "results": [],
+            "pending_updates": [serialize_update_event(r) for r in pending_rows],
+            "last_checked_at": now.isoformat(),
+        }), 200
+
+    try:
+        due_rows = []
+        total_alerts = 0
+        with open_alert_db() as connection:
+            all_rows = connection.execute(
+                "SELECT * FROM price_alerts ORDER BY created_at DESC"
+            ).fetchall()
+            total_alerts = len(all_rows)
+            for r in all_rows:
+                if isinstance(requested_ids, list) and requested_ids and r["id"] not in requested_ids:
+                    continue
+                if force or not r["last_checked"] or r["last_checked"] <= cutoff_iso:
+                    due_rows.append(r["id"])
+
+        results = []
+        for idx, a_id in enumerate(due_rows[:MAX_PRICE_ALERTS]):
+            res = check_price_alert(a_id, create_update_event=True)
+            results.append(res)
+            if idx + 1 < len(due_rows):
+                time.sleep(0.25)
+
+        today_prefix = now.date().isoformat()
+        with open_alert_db() as connection:
+            updated_alerts = connection.execute(
+                """SELECT pa.*,
+                          (SELECT COUNT(*) FROM price_history ph WHERE ph.alert_id = pa.id) AS history_count
+                   FROM price_alerts pa ORDER BY pa.created_at DESC"""
+            ).fetchall()
+            pending_rows = connection.execute(
+                """SELECT * FROM price_update_events
+                   WHERE dismissed_at IS NULL
+                   ORDER BY id DESC LIMIT 25"""
+            ).fetchall()
+            today_events = connection.execute(
+                """SELECT * FROM price_update_events
+                   WHERE checked_at LIKE ?
+                   ORDER BY id DESC""",
+                (f"{today_prefix}%",),
+            ).fetchall()
+            connection.execute(
+                "INSERT OR REPLACE INTO app_meta (key, value) VALUES ('last_due_check_at', ?)",
+                (now.isoformat(),),
+            )
+
+        drops = [r for r in results if r.get("outcome") == "decreased"]
+        increases = [r for r in results if r.get("outcome") == "increased"]
+        unchanged = [r for r in results if r.get("outcome") in ("unchanged", "initial")]
+        unavailable = [r for r in results if r.get("outcome") == "unavailable"]
+        target_hits = [r for r in updated_alerts if bool(r["alerted"])]
+        best_drop = None
+        if drops:
+            best_drop = min(drops, key=lambda d: d.get("difference") or 0.0)
+
+        daily_summary = {
+            "date": today_prefix,
+            "total_monitored": len(updated_alerts),
+            "checked_now_count": len(results),
+            "drops_count": len(drops) or sum(1 for e in today_events if e["outcome"] == "decreased"),
+            "increases_count": len(increases) or sum(1 for e in today_events if e["outcome"] == "increased"),
+            "unchanged_count": len(unchanged),
+            "unavailable_count": len(unavailable),
+            "target_reached_count": len(target_hits),
+            "best_drop": best_drop,
+            "last_checked_at": now.isoformat(),
+        }
+
+        return jsonify({
+            "status": "success",
+            "checked_count": len(results),
+            "skipped_count": max(0, total_alerts - len(results)),
+            "min_interval_hours": min_interval_hours,
+            "last_checked_at": now.isoformat(),
+            "results": results,
+            "alerts": [serialize_alert(r) for r in updated_alerts],
+            "pending_updates": [serialize_update_event(ev) for ev in pending_rows],
+            "daily_summary": daily_summary,
+        }), 200
+    finally:
+        _due_check_lock.release()
+
+
+@app.get("/api/price-alerts/<int:alert_id>/history")
+def get_price_alert_history(alert_id):
+    with open_alert_db() as connection:
+        row = connection.execute(
+            "SELECT * FROM price_alerts WHERE id = ?", (alert_id,)
+        ).fetchone()
+        if not row:
+            return jsonify({"message": "Price alert not found."}), 404
+        hist_rows = connection.execute(
+            """SELECT * FROM price_history
+               WHERE alert_id = ?
+               ORDER BY retrieved_at DESC, id DESC""",
+            (alert_id,),
+        ).fetchall()
+
+    history = [serialize_history_row(h) for h in hist_rows]
+    verified_prices = [h["price"] for h in history if h["price"] is not None]
+    stats = {
+        "total_observations": len(history),
+        "verified_observations": len(verified_prices),
+        "initial_price": row["initial_verified_price"] if "initial_verified_price" in row.keys() else None,
+        "latest_price": verified_prices[0] if verified_prices else row["current_price"],
+        "min_price": min(verified_prices) if verified_prices else None,
+        "max_price": max(verified_prices) if verified_prices else None,
+    }
+    return jsonify({
+        "status": "success",
+        "alert": serialize_alert(row, history_count=len(history)),
+        "history": history,
+        "stats": stats,
+    }), 200
+
+
+@app.get("/api/price-updates")
+def get_price_updates():
+    with open_alert_db() as connection:
+        rows = connection.execute(
+            """SELECT * FROM price_update_events
+               WHERE dismissed_at IS NULL
+               ORDER BY id DESC LIMIT 25"""
+        ).fetchall()
+    return jsonify({
+        "status": "success",
+        "updates": [serialize_update_event(r) for r in rows],
+    }), 200
+
+
+@app.post("/api/price-updates/acknowledge")
+def acknowledge_price_updates():
+    data = request.get_json(silent=True) or {}
+    event_ids = data.get("event_ids") or []
+    action = str(data.get("action") or "dismissed").strip().lower()
+    if not isinstance(event_ids, list) or not event_ids:
+        return jsonify({"status": "success", "updated": 0}), 200
+
+    clean_ids = []
+    for eid in event_ids:
+        try:
+            clean_ids.append(int(eid))
+        except (TypeError, ValueError):
+            continue
+    if not clean_ids:
+        return jsonify({"status": "success", "updated": 0}), 200
+
+    now = utc_now().isoformat()
+    placeholders = ",".join("?" for _ in clean_ids)
+    with open_alert_db() as connection:
+        if action == "displayed":
+            res = connection.execute(
+                f"UPDATE price_update_events SET displayed_at = COALESCE(displayed_at, ?) WHERE id IN ({placeholders})",
+                [now] + clean_ids,
+            )
+        else:
+            res = connection.execute(
+                f"""UPDATE price_update_events
+                    SET displayed_at = COALESCE(displayed_at, ?),
+                        dismissed_at = COALESCE(dismissed_at, ?)
+                    WHERE id IN ({placeholders})""",
+                [now, now] + clean_ids,
+            )
+        connection.execute(
+            f"""UPDATE price_alerts
+                SET last_displayed_update_id = COALESCE(
+                    (SELECT MAX(e.id) FROM price_update_events e WHERE e.alert_id = price_alerts.id AND e.id IN ({placeholders})),
+                    last_displayed_update_id
+                )""",
+            clean_ids,
+        )
+    return jsonify({"status": "success", "updated": res.rowcount}), 200
+
+
+@app.post("/api/cache/clear")
+def clear_backend_caches():
+    with _cache_lock:
+        SEARCH_CACHE.clear()
+    clear_verification_caches()
+    return jsonify({"status": "success", "message": "Search & verification caches cleared."}), 200
 
 
 def build_research_prompt(query: str, store_filter: str, use_grounding: bool) -> str:
@@ -1038,6 +1678,9 @@ def delete_price_alert(alert_id):
         result = connection.execute(
             "DELETE FROM price_alerts WHERE id = ?", (alert_id,)
         )
+        if result.rowcount > 0:
+            connection.execute("DELETE FROM price_history WHERE alert_id = ?", (alert_id,))
+            connection.execute("DELETE FROM price_update_events WHERE alert_id = ?", (alert_id,))
     if result.rowcount == 0:
         return jsonify({"message": "Price alert not found."}), 404
     return jsonify({"deleted": True})

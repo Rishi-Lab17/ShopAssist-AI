@@ -2,6 +2,7 @@ package com.shopassist.mobile.ui.compare
 
 import android.graphics.Color
 import android.util.TypedValue
+import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -12,6 +13,7 @@ import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.button.MaterialButton
 import com.shopassist.mobile.R
 import com.shopassist.mobile.data.models.ProductSearchResult
+import com.shopassist.mobile.data.models.RetailerOffer
 import com.shopassist.mobile.ui.util.ImageLoader
 import kotlinx.coroutines.CoroutineScope
 
@@ -20,8 +22,11 @@ class ProductAdapter(
     private var products: List<ProductSearchResult> = emptyList(),
     private val onVisitStoreClick: (ProductSearchResult) -> Unit,
     private val onSetAlertClick: (ProductSearchResult) -> Unit,
-    private val onDetailsClick: (ProductSearchResult) -> Unit = onVisitStoreClick
+    private val onDetailsClick: (ProductSearchResult) -> Unit = onVisitStoreClick,
+    private val onOfferUrlClick: (RetailerOffer) -> Unit = {}
 ) : RecyclerView.Adapter<ProductAdapter.ProductViewHolder>() {
+
+    private val expandedCardKeys = HashSet<String>()
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ProductViewHolder {
         val view = LayoutInflater.from(parent.context).inflate(R.layout.item_product_card, parent, false)
@@ -31,8 +36,8 @@ class ProductAdapter(
     override fun onBindViewHolder(holder: ProductViewHolder, position: Int) {
         val product = products[position]
         val ui = ProductCardUiMapper.map(product)
+        val cardKey = product.productId?.takeIf { it.isNotBlank() } ?: "${product.title}#${position}"
 
-        // Retailer / Source badge
         holder.tvStore.text = ui.sourceBadgeText
         if (ui.priceStyle == PriceStyle.VERIFIED) {
             holder.tvStore.setBackgroundResource(R.drawable.bg_badge_green)
@@ -42,7 +47,6 @@ class ProductAdapter(
             holder.tvStore.setTextColor(Color.parseColor("#315EEA"))
         }
 
-        // Verification badge (supports all 5 required verification states)
         holder.tvVerificationBadge.text = ui.verificationBadgeText
         when (ui.verificationStyle) {
             VerificationStyle.VERIFIED -> {
@@ -67,7 +71,6 @@ class ProductAdapter(
             }
         }
 
-        // Thumbnail: completely hidden (View.GONE) unless a valid image URL loads
         if (ui.showImage) {
             ImageLoader.load(scope, product.thumbnail, holder.ivThumbnail, hideWhenUnavailable = true)
         } else {
@@ -76,7 +79,6 @@ class ProductAdapter(
             holder.ivThumbnail.visibility = View.GONE
         }
 
-        // Brand / Model / Category subtitle
         if (ui.brandModelSubtitle != null) {
             holder.tvBrandModel.visibility = View.VISIBLE
             holder.tvBrandModel.text = ui.brandModelSubtitle
@@ -84,10 +86,15 @@ class ProductAdapter(
             holder.tvBrandModel.visibility = View.GONE
         }
 
-        // Product Title
         holder.tvTitle.text = ui.title
 
-        // Price & status helper note
+        if (ui.variantBadgeText != null) {
+            holder.tvVariantBadge.visibility = View.VISIBLE
+            holder.tvVariantBadge.text = ui.variantBadgeText
+        } else {
+            holder.tvVariantBadge.visibility = View.GONE
+        }
+
         holder.tvPrice.text = ui.priceText
         holder.tvPriceSubtext.text = ui.priceSubtext
         when (ui.priceStyle) {
@@ -108,13 +115,50 @@ class ProductAdapter(
             }
         }
 
-        // Rating ("Rating unavailable" when no real rating exists)
+        if (ui.variantComparisonNote != null) {
+            holder.tvVariantComparisonNote.visibility = View.VISIBLE
+            holder.tvVariantComparisonNote.text = ui.variantComparisonNote
+        } else {
+            holder.tvVariantComparisonNote.visibility = View.GONE
+        }
+
         holder.tvRating.text = ui.ratingText
         holder.tvRating.setTextColor(
             if (ui.hasRealRating) Color.parseColor("#19233A") else Color.parseColor("#6F7B91")
         )
 
-        // Short Description
+        // Expandable retailer offers list (supports viewing ALL verified & partially verified offers)
+        val totalOffers = ui.verifiedOffers.size + ui.partialOffers.size
+        if (totalOffers > 0) {
+            holder.llOffersWrapper.visibility = View.VISIBLE
+            val isExpanded = expandedCardKeys.contains(cardKey)
+            holder.btnToggleOffers.text = if (isExpanded) {
+                "▲ Hide offers ($totalOffers)"
+            } else {
+                "▼ View all offers ($totalOffers)"
+            }
+            holder.llExpandedOffersContainer.visibility = if (isExpanded) View.VISIBLE else View.GONE
+            if (isExpanded) {
+                populateOfferRows(holder.llExpandedOffersContainer, ui.verifiedOffers, ui.partialOffers)
+            } else {
+                holder.llExpandedOffersContainer.removeAllViews()
+            }
+            holder.btnToggleOffers.setOnClickListener {
+                if (expandedCardKeys.contains(cardKey)) {
+                    expandedCardKeys.remove(cardKey)
+                } else {
+                    expandedCardKeys.add(cardKey)
+                }
+                val pos = holder.adapterPosition
+                if (pos != RecyclerView.NO_POSITION) {
+                    notifyItemChanged(pos)
+                }
+            }
+        } else {
+            holder.llOffersWrapper.visibility = View.GONE
+            holder.llExpandedOffersContainer.removeAllViews()
+        }
+
         if (ui.descriptionText != null) {
             holder.tvDescription.visibility = View.VISIBLE
             holder.tvDescription.text = ui.descriptionText
@@ -122,7 +166,6 @@ class ProductAdapter(
             holder.tvDescription.visibility = View.GONE
         }
 
-        // Key Specifications
         if (ui.specsFormattedText != null) {
             holder.llSpecsSection.visibility = View.VISIBLE
             holder.tvSpecs.text = ui.specsFormattedText
@@ -130,7 +173,6 @@ class ProductAdapter(
             holder.llSpecsSection.visibility = View.GONE
         }
 
-        // Action buttons & card tap
         holder.btnAlert.setOnClickListener {
             onSetAlertClick(product)
         }
@@ -151,6 +193,123 @@ class ProductAdapter(
         }
     }
 
+    private fun populateOfferRows(
+        container: LinearLayout,
+        verifiedOffers: List<RetailerOffer>,
+        partialOffers: List<RetailerOffer>
+    ) {
+        container.removeAllViews()
+        val ctx = container.context
+        val density = ctx.resources.displayMetrics.density
+        fun dp(v: Int): Int = (v * density).toInt()
+
+        if (verifiedOffers.isNotEmpty()) {
+            val header = TextView(ctx).apply {
+                text = "VERIFIED RETAILER OFFERS (${verifiedOffers.size})"
+                setTextColor(Color.parseColor("#1B8A5A"))
+                textSize = 10.5f
+                setTypeface(null, android.graphics.Typeface.BOLD)
+                setPadding(dp(4), dp(4), dp(4), dp(4))
+            }
+            container.addView(header)
+            verifiedOffers.forEach { offer ->
+                container.addView(createOfferRowView(container, offer, isPartial = false))
+            }
+        }
+
+        if (partialOffers.isNotEmpty()) {
+            val header = TextView(ctx).apply {
+                text = "PARTIALLY VERIFIED OFFERS (${partialOffers.size})"
+                setTextColor(Color.parseColor("#B45309"))
+                textSize = 10.5f
+                setTypeface(null, android.graphics.Typeface.BOLD)
+                setPadding(dp(4), dp(8), dp(4), dp(4))
+            }
+            container.addView(header)
+            partialOffers.forEach { offer ->
+                container.addView(createOfferRowView(container, offer, isPartial = true))
+            }
+        }
+    }
+
+    private fun createOfferRowView(
+        parent: ViewGroup,
+        offer: RetailerOffer,
+        isPartial: Boolean
+    ): View {
+        val ctx = parent.context
+        val density = ctx.resources.displayMetrics.density
+        fun dp(v: Int): Int = (v * density).toInt()
+
+        val row = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundResource(R.drawable.bg_price_box)
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = dp(4)
+            }
+        }
+
+        val infoCol = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+
+        val variantPart = offer.variant.takeIf { it.isNotBlank() && !it.equals("Standard", ignoreCase = true) }
+            ?.let { " • $it" } ?: ""
+        val titleTv = TextView(ctx).apply {
+            text = "${offer.retailer}$variantPart"
+            setTextColor(Color.parseColor("#19233A"))
+            textSize = 12.5f
+            setTypeface(null, android.graphics.Typeface.BOLD)
+        }
+        infoCol.addView(titleTv)
+
+        val metaParts = ArrayList<String>()
+        if (!offer.discount.isNullOrBlank()) metaParts.add(offer.discount)
+        if (!offer.availability.isNullOrBlank()) metaParts.add(offer.availability)
+        if (!offer.retrievedAt.isNullOrBlank()) {
+            metaParts.add(offer.retrievedAt.replace("T", " ").substringBefore("+").substringBefore("."))
+        }
+        if (metaParts.isNotEmpty()) {
+            val metaTv = TextView(ctx).apply {
+                text = metaParts.joinToString(" • ")
+                setTextColor(Color.parseColor("#6F7B91"))
+                textSize = 11f
+            }
+            infoCol.addView(metaTv)
+        }
+
+        val priceTv = TextView(ctx).apply {
+            text = offer.priceDisplay
+            setTextColor(if (isPartial) Color.parseColor("#B45309") else Color.parseColor("#1B8A5A"))
+            textSize = 13.5f
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            setPadding(dp(8), 0, dp(8), 0)
+        }
+
+        row.addView(infoCol)
+        row.addView(priceTv)
+
+        val safeUrl = offer.productUrl?.takeIf { ProductCardUiMapper.isSafeHttpUrl(it) }
+        if (safeUrl != null) {
+            val openBtn = MaterialButton(ctx, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
+                text = "Open"
+                textSize = 11f
+                minimumHeight = dp(36)
+                minHeight = dp(36)
+                setPadding(dp(10), 0, dp(10), 0)
+                setOnClickListener { onOfferUrlClick(offer) }
+            }
+            row.addView(openBtn)
+        }
+        return row
+    }
+
     override fun getItemCount(): Int = products.size
 
     fun submitList(newProducts: List<ProductSearchResult>) {
@@ -164,9 +323,14 @@ class ProductAdapter(
         val tvVerificationBadge: TextView = itemView.findViewById(R.id.tvProductVerificationBadge)
         val tvBrandModel: TextView = itemView.findViewById(R.id.tvProductBrandModel)
         val tvTitle: TextView = itemView.findViewById(R.id.tvProductTitle)
+        val tvVariantBadge: TextView = itemView.findViewById(R.id.tvProductVariantBadge)
         val tvPrice: TextView = itemView.findViewById(R.id.tvProductPrice)
         val tvPriceSubtext: TextView = itemView.findViewById(R.id.tvProductPriceSubtext)
+        val tvVariantComparisonNote: TextView = itemView.findViewById(R.id.tvVariantComparisonNote)
         val tvRating: TextView = itemView.findViewById(R.id.tvProductRating)
+        val llOffersWrapper: LinearLayout = itemView.findViewById(R.id.llOffersWrapper)
+        val btnToggleOffers: MaterialButton = itemView.findViewById(R.id.btnToggleOffers)
+        val llExpandedOffersContainer: LinearLayout = itemView.findViewById(R.id.llExpandedOffersContainer)
         val tvDescription: TextView = itemView.findViewById(R.id.tvProductDescription)
         val llSpecsSection: LinearLayout = itemView.findViewById(R.id.llProductSpecsSection)
         val tvSpecs: TextView = itemView.findViewById(R.id.tvProductSpecs)

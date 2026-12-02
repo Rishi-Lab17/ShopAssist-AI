@@ -1,158 +1,325 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:orientation="vertical"
-    android:padding="20dp"
     android:background="@color/surface_white">
 
-    <TextView
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:text="@string/server_settings_title"
-        android:textColor="@color/ink_text"
-        android:textSize="17sp"
-        android:textStyle="bold" />
-
-    <TextView
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="4dp"
-        android:text="Enter the URL of your running ShopAssist Flask backend."
-        android:textColor="@color/muted_text"
-        android:textSize="12sp" />
-
-    <com.google.android.material.textfield.TextInputLayout
-        android:id="@+id/til_server_url"
-        style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
+    <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="16dp"
-        android:hint="@string/server_url_label"
-        app:boxStrokeColor="@color/primary_blue"
-        app:hintTextColor="@color/primary_blue">
+        android:orientation="vertical"
+        android:padding="20dp">
 
-        <com.google.android.material.textfield.TextInputEditText
-            android:id="@+id/et_server_url"
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="ShopAssist Settings"
+            android:textColor="@color/ink_text"
+            android:textSize="18sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:text="Manage backend server, currency/market defaults, and in-app price check frequency."
+            android:textColor="@color/muted_text"
+            android:textSize="12sp" />
+
+        <!-- Currency & Market Section -->
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:text="MARKET &amp; CURRENCY"
+            android:textColor="@color/muted_text"
+            android:textSize="10.5sp"
+            android:textStyle="bold"
+            android:letterSpacing="0.06" />
+
+        <TextView
+            android:id="@+id/tvSettingsMarketCurrency"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:inputType="textUri"
-            android:maxLines="1"
-            android:textSize="14sp" />
-    </com.google.android.material.textfield.TextInputLayout>
+            android:layout_marginTop="4dp"
+            android:background="@drawable/bg_price_box"
+            android:padding="10dp"
+            android:text="Market: India • Currency: INR (₹)"
+            android:textColor="@color/ink_text"
+            android:textSize="12.5sp"
+            android:textStyle="bold" />
 
-    <!-- Quick Presets -->
-    <TextView
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="12dp"
-        android:text="Quick Presets:"
-        android:textColor="@color/muted_text"
-        android:textSize="11sp"
-        android:textStyle="bold" />
-
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="6dp"
-        android:orientation="horizontal">
-
-        <Button
-            android:id="@+id/btn_preset_cloud"
-            style="?attr/materialButtonOutlinedStyle"
-            android:layout_width="0dp"
-            android:layout_height="36dp"
-            android:layout_weight="1"
-            android:text="Render Cloud"
-            android:textSize="10sp"
-            android:textAllCaps="false"
-            android:padding="0dp"
-            android:textColor="@color/primary_blue" />
-
-        <Button
-            android:id="@+id/btn_preset_lan"
-            style="?attr/materialButtonOutlinedStyle"
-            android:layout_width="0dp"
-            android:layout_height="36dp"
-            android:layout_weight="1"
-            android:layout_marginStart="4dp"
-            android:text="PC Wi-Fi"
-            android:textSize="10sp"
-            android:textAllCaps="false"
-            android:padding="0dp"
-            android:textColor="@color/primary_blue" />
-
-        <Button
-            android:id="@+id/btn_preset_emulator"
-            style="?attr/materialButtonOutlinedStyle"
-            android:layout_width="0dp"
-            android:layout_height="36dp"
-            android:layout_weight="1"
-            android:layout_marginStart="4dp"
-            android:text="Emulator"
-            android:textSize="10sp"
-            android:textAllCaps="false"
-            android:padding="0dp"
-            android:textColor="@color/primary_blue" />
-
-        <Button
-            android:id="@+id/btn_preset_localhost"
-            style="?attr/materialButtonOutlinedStyle"
-            android:layout_width="0dp"
-            android:layout_height="36dp"
-            android:layout_weight="1"
-            android:layout_marginStart="4dp"
-            android:text="Localhost"
-            android:textSize="10sp"
-            android:textAllCaps="false"
-            android:padding="0dp"
-            android:textColor="@color/primary_blue" />
-    </LinearLayout>
-
-    <TextView
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="6dp"
-        android:text="Tip: Render Cloud (https://shopassist-ai-f6hl.onrender.com) works anywhere over mobile data and Wi-Fi."
-        android:textColor="@color/muted_text"
-        android:textSize="11sp" />
-
-    <!-- Connection Test Status -->
-    <TextView
-        android:id="@+id/tv_test_status"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="12dp"
-        android:textColor="@color/muted_text"
-        android:textSize="12sp"
-        android:visibility="gone" />
-
-    <!-- Action Buttons -->
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="20dp"
-        android:orientation="horizontal"
-        android:gravity="end">
-
-        <Button
-            android:id="@+id/btn_test_connection"
-            style="?attr/materialButtonOutlinedStyle"
+        <!-- In-App Reopen Price Check Frequency -->
+        <TextView
             android:layout_width="wrap_content"
-            android:layout_height="44dp"
-            android:text="@string/btn_test"
-            android:textAllCaps="false"
-            android:textColor="@color/primary_blue" />
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:text="IN-APP PRICE CHECK FREQUENCY (ON REOPEN)"
+            android:textColor="@color/muted_text"
+            android:textSize="10.5sp"
+            android:textStyle="bold"
+            android:letterSpacing="0.06" />
 
-        <Button
-            android:id="@+id/btn_save_connect"
+        <com.google.android.material.chip.ChipGroup
+            android:id="@+id/cgCheckFrequency"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            app:singleSelection="true">
+
+            <com.google.android.material.chip.Chip
+                android:id="@+id/chipFreq6h"
+                style="@style/Widget.Material3.Chip.Filter"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Every 6h" />
+
+            <com.google.android.material.chip.Chip
+                android:id="@+id/chipFreq12h"
+                style="@style/Widget.Material3.Chip.Filter"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Every 12h" />
+
+            <com.google.android.material.chip.Chip
+                android:id="@+id/chipFreq24h"
+                style="@style/Widget.Material3.Chip.Filter"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Every 24h" />
+        </com.google.android.material.chip.ChipGroup>
+
+        <!-- Preferred Retailers -->
+        <TextView
             android:layout_width="wrap_content"
-            android:layout_height="44dp"
-            android:layout_marginStart="8dp"
-            android:text="@string/btn_connect"
-            android:textAllCaps="false"
-            android:backgroundTint="@color/primary_blue"
-            android:textColor="@color/surface_white" />
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:text="PREFERRED RETAILERS"
+            android:textColor="@color/muted_text"
+            android:textSize="10.5sp"
+            android:textStyle="bold"
+            android:letterSpacing="0.06" />
+
+        <com.google.android.material.chip.ChipGroup
+            android:id="@+id/cgPreferredRetailers"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp">
+
+            <com.google.android.material.chip.Chip
+                android:id="@+id/chipPrefAmazon"
+                style="@style/Widget.Material3.Chip.Filter"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Amazon India" />
+
+            <com.google.android.material.chip.Chip
+                android:id="@+id/chipPrefFlipkart"
+                style="@style/Widget.Material3.Chip.Filter"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Flipkart" />
+
+            <com.google.android.material.chip.Chip
+                android:id="@+id/chipPrefCroma"
+                style="@style/Widget.Material3.Chip.Filter"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Croma" />
+
+            <com.google.android.material.chip.Chip
+                android:id="@+id/chipPrefReliance"
+                style="@style/Widget.Material3.Chip.Filter"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Reliance Digital" />
+
+            <com.google.android.material.chip.Chip
+                android:id="@+id/chipPrefVijaySales"
+                style="@style/Widget.Material3.Chip.Filter"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Vijay Sales" />
+        </com.google.android.material.chip.ChipGroup>
+
+        <!-- Quick Maintenance Actions -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:orientation="horizontal">
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnSettingsRefreshAlerts"
+                style="@style/Widget.Material3.Button.TonalButton"
+                android:layout_width="0dp"
+                android:layout_height="40dp"
+                android:layout_weight="1"
+                android:layout_marginEnd="6dp"
+                android:text="Refresh Alerts"
+                android:textSize="11.5sp" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnSettingsClearCache"
+                style="@style/Widget.Material3.Button.OutlinedButton"
+                android:layout_width="0dp"
+                android:layout_height="40dp"
+                android:layout_weight="1"
+                android:layout_marginStart="6dp"
+                android:text="Clear Cache"
+                android:textSize="11.5sp" />
+        </LinearLayout>
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:layout_marginTop="14dp"
+            android:background="@color/divider_line" />
+
+        <!-- Backend Server Section -->
+        <com.google.android.material.textfield.TextInputLayout
+            android:id="@+id/til_server_url"
+            style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:hint="@string/server_url_label"
+            app:boxStrokeColor="@color/primary_blue"
+            app:hintTextColor="@color/primary_blue">
+
+            <com.google.android.material.textfield.TextInputEditText
+                android:id="@+id/et_server_url"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:inputType="textUri"
+                android:maxLines="1"
+                android:textSize="14sp" />
+        </com.google.android.material.textfield.TextInputLayout>
+
+        <!-- Quick Presets -->
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:text="Server Quick Presets:"
+            android:textColor="@color/muted_text"
+            android:textSize="11sp"
+            android:textStyle="bold" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/btn_preset_cloud"
+                style="?attr/materialButtonOutlinedStyle"
+                android:layout_width="0dp"
+                android:layout_height="36dp"
+                android:layout_weight="1"
+                android:text="Render Cloud"
+                android:textSize="10sp"
+                android:textAllCaps="false"
+                android:padding="0dp"
+                android:textColor="@color/primary_blue" />
+
+            <Button
+                android:id="@+id/btn_preset_lan"
+                style="?attr/materialButtonOutlinedStyle"
+                android:layout_width="0dp"
+                android:layout_height="36dp"
+                android:layout_weight="1"
+                android:layout_marginStart="4dp"
+                android:text="PC Wi-Fi"
+                android:textSize="10sp"
+                android:textAllCaps="false"
+                android:padding="0dp"
+                android:textColor="@color/primary_blue" />
+
+            <Button
+                android:id="@+id/btn_preset_emulator"
+                style="?attr/materialButtonOutlinedStyle"
+                android:layout_width="0dp"
+                android:layout_height="36dp"
+                android:layout_weight="1"
+                android:layout_marginStart="4dp"
+                android:text="Emulator"
+                android:textSize="10sp"
+                android:textAllCaps="false"
+                android:padding="0dp"
+                android:textColor="@color/primary_blue" />
+
+            <Button
+                android:id="@+id/btn_preset_localhost"
+                style="?attr/materialButtonOutlinedStyle"
+                android:layout_width="0dp"
+                android:layout_height="36dp"
+                android:layout_weight="1"
+                android:layout_marginStart="4dp"
+                android:text="Localhost"
+                android:textSize="10sp"
+                android:textAllCaps="false"
+                android:padding="0dp"
+                android:textColor="@color/primary_blue" />
+        </LinearLayout>
+
+        <!-- Data & Privacy Notice -->
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:text="Data &amp; Privacy: Price checks &amp; AI queries are processed via the ShopAssist backend. No background OS push permissions are required; updates appear strictly inside the app."
+            android:textColor="@color/muted_text"
+            android:textSize="11sp"
+            android:lineSpacingExtra="2dp" />
+
+        <!-- Connection Test Status -->
+        <TextView
+            android:id="@+id/tv_test_status"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:textColor="@color/muted_text"
+            android:textSize="12sp"
+            android:visibility="gone" />
+
+        <!-- Action Buttons -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:orientation="horizontal"
+            android:gravity="end">
+
+            <Button
+                android:id="@+id/btnSettingsAbout"
+                style="?attr/materialButtonOutlinedStyle"
+                android:layout_width="wrap_content"
+                android:layout_height="44dp"
+                android:text="About"
+                android:textAllCaps="false" />
+
+            <Button
+                android:id="@+id/btn_test_connection"
+                style="?attr/materialButtonOutlinedStyle"
+                android:layout_width="wrap_content"
+                android:layout_height="44dp"
+                android:layout_marginStart="6dp"
+                android:text="@string/btn_test"
+                android:textAllCaps="false"
+                android:textColor="@color/primary_blue" />
+
+            <Button
+                android:id="@+id/btn_save_connect"
+                android:layout_width="wrap_content"
+                android:layout_height="44dp"
+                android:layout_marginStart="6dp"
+                android:text="@string/btn_connect"
+                android:textAllCaps="false"
+                android:backgroundTint="@color/primary_blue"
+                android:textColor="@color/surface_white" />
+        </LinearLayout>
     </LinearLayout>
-</LinearLayout>
+</ScrollView>

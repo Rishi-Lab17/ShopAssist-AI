@@ -78,12 +78,168 @@ RETAILER_DOMAINS = {
     "myntra.com": "Myntra",
     "ajio.com": "AJIO",
     "nykaa.com": "Nykaa",
+    "meesho.com": "Meesho",
     "jiomart.com": "JioMart",
     "snapdeal.com": "Snapdeal",
     "walmart.com": "Walmart",
     "bestbuy.com": "Best Buy",
     "target.com": "Target",
 }
+
+RETAILER_CATALOG: dict[str, dict[str, Any]] = {
+    "amazon_india": {
+        "name": "Amazon India",
+        "domains": ("amazon.in", "amzn.in"),
+        "aliases": ("amazon india", "amazon.in", "amazon"),
+    },
+    "amazon": {
+        "name": "Amazon",
+        "domains": ("amazon.com",),
+        "aliases": ("amazon.com",),
+    },
+    "flipkart": {
+        "name": "Flipkart",
+        "domains": ("flipkart.com", "dl.flipkart.com"),
+        "aliases": ("flipkart",),
+    },
+    "croma": {
+        "name": "Croma",
+        "domains": ("croma.com",),
+        "aliases": ("croma",),
+    },
+    "reliance_digital": {
+        "name": "Reliance Digital",
+        "domains": ("reliancedigital.in",),
+        "aliases": ("reliance digital", "reliancedigital", "reliance"),
+    },
+    "vijay_sales": {
+        "name": "Vijay Sales",
+        "domains": ("vijaysales.com",),
+        "aliases": ("vijay sales", "vijaysales"),
+    },
+    "tatacliq": {
+        "name": "Tata CLiQ",
+        "domains": ("tatacliq.com",),
+        "aliases": ("tata cliq", "tatacliq"),
+    },
+    "myntra": {
+        "name": "Myntra",
+        "domains": ("myntra.com",),
+        "aliases": ("myntra",),
+    },
+    "ajio": {
+        "name": "AJIO",
+        "domains": ("ajio.com",),
+        "aliases": ("ajio",),
+    },
+    "nykaa": {
+        "name": "Nykaa",
+        "domains": ("nykaa.com",),
+        "aliases": ("nykaa",),
+    },
+    "meesho": {
+        "name": "Meesho",
+        "domains": ("meesho.com",),
+        "aliases": ("meesho",),
+    },
+    "jiomart": {
+        "name": "JioMart",
+        "domains": ("jiomart.com",),
+        "aliases": ("jiomart", "jio mart"),
+    },
+    "snapdeal": {
+        "name": "Snapdeal",
+        "domains": ("snapdeal.com",),
+        "aliases": ("snapdeal",),
+    },
+    "walmart": {
+        "name": "Walmart",
+        "domains": ("walmart.com",),
+        "aliases": ("walmart",),
+    },
+    "best_buy": {
+        "name": "Best Buy",
+        "domains": ("bestbuy.com",),
+        "aliases": ("best buy", "bestbuy"),
+    },
+    "target": {
+        "name": "Target",
+        "domains": ("target.com",),
+        "aliases": ("target",),
+    },
+    "apple_official": {
+        "name": "Apple Official",
+        "domains": ("apple.com",),
+        "aliases": ("apple official", "apple india", "apple store", "apple.com"),
+    },
+    "samsung_official": {
+        "name": "Samsung Official",
+        "domains": ("samsung.com",),
+        "aliases": ("samsung official", "samsung india", "samsung.com"),
+    },
+    "sony_official": {
+        "name": "Sony India Official",
+        "domains": ("sony.co.in", "sony.com"),
+        "aliases": ("sony india", "sony official", "shopatsc"),
+    },
+    "boat_official": {
+        "name": "boAt Official",
+        "domains": ("boat-lifestyle.com",),
+        "aliases": ("boat official", "boat-lifestyle"),
+    },
+    "oneplus_official": {
+        "name": "OnePlus Official",
+        "domains": ("oneplus.in", "oneplus.com"),
+        "aliases": ("oneplus official", "oneplus india"),
+    },
+}
+
+
+def normalize_retailer(
+    raw_name: str | None = None,
+    url: str | None = None,
+    allow_text_inference: bool = False,
+) -> tuple[str, str]:
+    """Resolve canonical (retailer_id, display_name) strictly from verified URL domain or explicit seller metadata."""
+    domain = extract_domain(url or "")
+    if domain:
+        for r_id, meta in RETAILER_CATALOG.items():
+            for d in meta["domains"]:
+                if domain == d or domain.endswith("." + d):
+                    return r_id, meta["name"]
+
+    if allow_text_inference and raw_name:
+        cleaned = raw_name.strip().lower()
+        for r_id, meta in RETAILER_CATALOG.items():
+            for alias in meta["aliases"]:
+                if alias == cleaned or re.search(rf"(?:^|\b){re.escape(alias)}(?:\b|$)", cleaned):
+                    return r_id, meta["name"]
+
+    if raw_name and raw_name.strip():
+        safe_name = sanitize_untrusted_text(raw_name, 80)
+        slug = re.sub(r"[^a-z0-9]+", "_", safe_name.lower()).strip("_") or "online_store"
+        return slug, safe_name
+    if domain:
+        slug = re.sub(r"[^a-z0-9]+", "_", domain.lower()).strip("_") or "online_store"
+        return slug, domain
+    return "online_store", "Online Store"
+
+
+def store_filter_to_retailer_id(store_filter: str | None) -> str | None:
+    if not store_filter:
+        return None
+    cleaned = store_filter.strip()
+    if not cleaned or cleaned.lower() in ("all stores", "any store", "all"):
+        return None
+    r_id, _ = normalize_retailer(raw_name=cleaned, url=None, allow_text_inference=True)
+    return r_id
+
+
+def get_domains_for_store(store_filter: str | None) -> list[str] | None:
+    r_id = store_filter_to_retailer_id(store_filter)
+    if not r_id or r_id not in RETAILER_CATALOG:
+        return None
+    return list(RETAILER_CATALOG[r_id]["domains"])
 
 REPUTABLE_TECH_DOMAINS = {
     "gsmarena.com": "GSMArena",
@@ -753,7 +909,17 @@ KNOWN_BRANDS = {
     "hp": "HP",
     "lenovo": "Lenovo",
     "asus": "ASUS",
+    "acer": "Acer",
+    "msi": "MSI",
     "nothing": "Nothing",
+    "sennheiser": "Sennheiser",
+    "soundcore": "Soundcore",
+    "anker": "Anker",
+    "noise": "Noise",
+    "boult": "Boult",
+    "marshall": "Marshall",
+    "iqoo": "iQOO",
+    "poco": "POCO",
 }
 
 PRODUCT_LINE_BRAND_MAP = {
@@ -771,7 +937,84 @@ PRODUCT_LINE_BRAND_MAP = {
 DISCOVERY_HINTS = (
     "under ", "below ", "less than ", "within ", "budget", "best ", "top ",
     "headphones", "earbuds", "smartphones", "phones", "laptops", "watches", "tvs",
+    "coding", "gaming", "camera", "students",
 )
+
+KNOWN_COLOURS = (
+    "natural titanium", "black titanium", "white titanium", "desert titanium",
+    "titanium gray", "titanium black", "titanium violet", "titanium yellow",
+    "space black", "space gray", "midnight black", "midnight", "starlight",
+    "graphite", "obsidian", "porcelain", "emerald", "lavender", "cream",
+    "black", "blue", "green", "pink", "yellow", "white", "silver", "gold",
+    "purple", "red", "gray", "grey", "orange", "coral", "teal", "ultramarine",
+    "cobalt", "amber", "beige", "bronze", "brown",
+)
+
+STORAGE_CAPACITY_RE = re.compile(r"\b(64|128|256|512)\s*GB\b|\b(1|2|4)\s*TB\b", re.IGNORECASE)
+RAM_CAPACITY_RE = re.compile(r"\b(4|6|8|12|16|24|32|64)\s*GB\s*RAM\b|\b(\d{1,2})\s*GB\s*/\s*(?:64|128|256|512)\s*GB\b", re.IGNORECASE)
+MODEL_SKU_RE = re.compile(r"\b(?:SM-[A-Z0-9]{4,}|A\d{4}|M[A-Z0-9]{3,5}HN/A|WH-\d{4}XM\d|WF-\d{4}XM\d)\b", re.IGNORECASE)
+
+
+def extract_variant_attributes(text: str | None) -> dict[str, Any]:
+    """Deterministically extract storage, RAM, colour, condition, and model number from title/query."""
+    raw = text or ""
+    lower = raw.lower()
+
+    # RAM first so 8 GB RAM isn't confused with storage
+    ram = None
+    m_ram = RAM_CAPACITY_RE.search(raw)
+    if m_ram:
+        ram_num = m_ram.group(1) or m_ram.group(2)
+        if ram_num:
+            ram = f"{ram_num} GB"
+
+    # Storage capacity (ignore if immediately followed by 'RAM')
+    storage = None
+    for m_st in STORAGE_CAPACITY_RE.finditer(raw):
+        after = raw[m_st.end():m_st.end() + 8].strip().lower()
+        if after.startswith("ram"):
+            continue
+        if m_st.group(1):
+            storage = f"{m_st.group(1)} GB"
+        elif m_st.group(2):
+            storage = f"{m_st.group(2)} TB"
+        break
+
+    colour = None
+    for c in KNOWN_COLOURS:
+        if re.search(rf"\b{re.escape(c)}\b", lower):
+            colour = " ".join(w.capitalize() for w in c.split())
+            break
+
+    condition = "new"
+    if any(kw in lower for kw in ("refurbished", "renewed")):
+        condition = "refurbished"
+    elif any(kw in lower for kw in ("open box", "open-box", "unboxed")):
+        condition = "open_box"
+    elif any(kw in lower for kw in ("second hand", "2nd hand", "pre-owned", "preowned", " used ")):
+        condition = "used"
+
+    m_sku = MODEL_SKU_RE.search(raw)
+    model_number = m_sku.group(0).upper() if m_sku else None
+
+    parts = [p for p in (storage, f"{ram} RAM" if ram else None, colour) if p]
+    variant_label = " • ".join(parts) if parts else "Standard"
+    variant_key = "|".join([
+        (storage or "").lower(),
+        (ram or "").lower(),
+        (colour or "").lower(),
+        condition,
+    ])
+    return {
+        "storage": storage,
+        "ram": ram,
+        "colour": colour,
+        "condition": condition,
+        "model_number": model_number,
+        "variant_label": variant_label,
+        "variant_key": variant_key,
+        "variant_specified": bool(storage or ram or colour or model_number),
+    }
 
 
 def normalize_product_name(query: str) -> str:
@@ -786,9 +1029,14 @@ def normalize_product_name(query: str) -> str:
 def parse_query_intent(query: str) -> dict[str, Any]:
     raw = re.sub(r"\s+", " ", (query or "").strip())
     lower = raw.lower()
+    query_variant = extract_variant_attributes(raw)
 
-    # Check comparison ("A vs B")
-    vs_parts = re.split(r"\s+(?:vs\.?|versus|compared to)\s+", raw, flags=re.IGNORECASE)
+    # Check comparison ("A vs B" or "Compare A and B")
+    comp_candidate = re.sub(r"^(?:compare|difference between)\s+", "", raw, flags=re.IGNORECASE).strip()
+    vs_parts = re.split(r"\s+(?:vs\.?|versus|compared to|and)\s+", comp_candidate, flags=re.IGNORECASE) if (
+        re.search(r"\b(?:vs\.?|versus|compared to)\b", raw, re.IGNORECASE)
+        or (raw.lower().startswith(("compare ", "difference between ")) and " and " in comp_candidate.lower())
+    ) else []
     if len(vs_parts) >= 2 and all(p.strip() for p in vs_parts[:2]):
         targets = [normalize_product_name(p.strip()) for p in vs_parts[:3] if p.strip()]
         return {
@@ -798,6 +1046,7 @@ def parse_query_intent(query: str) -> dict[str, Any]:
             "targets": targets,
             "brand": None,
             "max_budget_inr": None,
+            "variant": query_variant,
         }
 
     # Extract budget if present
@@ -833,6 +1082,7 @@ def parse_query_intent(query: str) -> dict[str, Any]:
         "targets": [norm],
         "brand": detected_brand,
         "max_budget_inr": max_budget_inr,
+        "variant": query_variant,
     }
 
 
@@ -915,6 +1165,31 @@ def evaluate_candidate_match(
             if not dual_matched:
                 return False, f"variant_mismatch:{','.join(sorted(extra_title_variants))}"
 
+    # 5b. Strict storage / RAM / colour / SKU guard when explicitly queried
+    q_attr = extract_variant_attributes(target_query)
+    t_attr = extract_variant_attributes(title)
+    combined_attr_text = f"{title} {snippet[:400]}"
+    if q_attr["storage"]:
+        # Reject if title explicitly specifies a different storage variant and omits queried storage
+        if t_attr["storage"] and t_attr["storage"].lower() != q_attr["storage"].lower():
+            if q_attr["storage"].lower() not in t_lower:
+                return False, f"storage_mismatch:{t_attr['storage']}"
+        elif q_attr["storage"].replace(" ", "").lower() not in re.sub(r"\s+", "", combined_attr_text.lower()):
+            return False, f"storage_missing:{q_attr['storage']}"
+
+    if q_attr["ram"]:
+        if t_attr["ram"] and t_attr["ram"].lower() != q_attr["ram"].lower():
+            return False, f"ram_mismatch:{t_attr['ram']}"
+
+    if q_attr["colour"]:
+        if t_attr["colour"] and t_attr["colour"].lower() != q_attr["colour"].lower():
+            if q_attr["colour"].lower() not in t_lower:
+                return False, f"colour_mismatch:{t_attr['colour']}"
+
+    if q_attr["model_number"]:
+        if q_attr["model_number"].lower() not in combined_attr_text.lower():
+            return False, f"sku_mismatch:{q_attr['model_number']}"
+
     # 6. Numeric/alphanumeric model token check (e.g. 15 vs 14/16, s24 vs s23, wh1000xm5 vs wf1000xm5)
     clean_q = re.sub(r"[-_]", "", q_lower)
     clean_t_and_s = re.sub(r"[-_\s]", "", f"{t_lower} {snippet[:300].lower()}")
@@ -926,7 +1201,6 @@ def evaluate_candidate_match(
 
     model_nums = [tok for tok in re.findall(r"[a-z]*[0-9]+[a-z0-9]*", clean_q) if len(tok) >= 2]
     for mt in model_nums:
-        # Ignore capacity tokens if someone searched with storage, wait keep them required if explicitly searched!
         if mt not in clean_t_and_s:
             return False, f"model_token_missing:{mt}"
 
@@ -1013,6 +1287,7 @@ def extract_retailer_offers(
     best_rating: float | None = None
     best_reviews: int | None = None
     out_of_stock_retailers: set[str] = set()
+    query_attrs = extract_variant_attributes(target_query)
 
     for src in sources:
         if not is_safe_public_url(src.url):
@@ -1030,21 +1305,38 @@ def extract_retailer_offers(
 
         # Case A: Direct Shopping API item (e.g., Serper Google Shopping)
         if src.is_shopping_listing and src.retailer_price and src.retailer_price > 0:
-            variant = detect_storage_variant(src.title) or "Standard"
-            key = (src.source_name.lower(), round(src.retailer_price, 2), variant)
+            attrs = extract_variant_attributes(src.title)
+            r_id, r_display = normalize_retailer(raw_name=src.source_name, url=src.url, allow_text_inference=True)
+            variant = attrs["variant_label"]
+            key = (r_id, round(src.retailer_price, 2), attrs["variant_key"])
             if key not in seen_keys:
                 seen_keys.add(key)
                 offers.append({
-                    "retailer": src.source_name,
+                    "retailer_id": r_id,
+                    "retailer": r_display,
+                    "direct_retailer": True,
+                    "product_title": src.title[:160],
+                    "exact_model": target_query[:120],
                     "model": src.title[:160],
                     "variant": variant,
+                    "variant_key": attrs["variant_key"],
+                    "storage": attrs["storage"],
+                    "ram": attrs["ram"],
+                    "colour": attrs["colour"],
+                    "condition": attrs["condition"],
+                    "model_number": attrs["model_number"],
+                    "variant_specified": attrs["variant_specified"],
                     "price": src.retailer_price,
+                    "original_price": None,
+                    "original_price_display": None,
                     "price_display": src.price_display or format_price(src.retailer_price, src.currency),
                     "currency": src.currency,
                     "discount": None,
+                    "rating": src.rating,
+                    "reviews": src.reviews,
                     "availability": "Available at retailer",
                     "product_url": src.url,
-                    "source_name": src.source_name,
+                    "source_name": r_display,
                     "source_url": src.url,
                     "retrieved_at": src.retrieved_at,
                     "verification_status": "VERIFIED",
@@ -1061,7 +1353,6 @@ def extract_retailer_offers(
 
             snippet_window = snippet
             if is_discovery and target_query:
-                # Focus price extraction on the substring right after the specific model name (avoids bleeding prices across collection lists)
                 model_tokens = [t for t in re.findall(r"[a-z0-9]+", target_query.lower()) if t not in KNOWN_BRANDS]
                 if model_tokens:
                     anchor_pat = re.escape(model_tokens[-1])
@@ -1071,10 +1362,8 @@ def extract_retailer_offers(
                     if m_anchor:
                         snippet_window = snippet[m_anchor.start():m_anchor.start() + 140]
                     elif not any(tok in src.title.lower() for tok in model_tokens):
-                        # Model isn't mentioned in title or snippet of this source
                         continue
 
-            # Extract explicit INR or USD prices in official/retailer snippets (excluding EMI / fee / protect promise fee)
             cleaned_for_price = re.sub(
                 r"\+?\s*[₹$]\s*[\d,]+\s*(?:protect promise fee|shipping|delivery fee)|(?:EMI|from|protect promise fee|exchange|cashback|save|discount)[^₹$\n]{0,25}[₹$]\s*[\d,]+",
                 " ",
@@ -1086,7 +1375,6 @@ def extract_retailer_offers(
             for sym, num_str in price_matches:
                 val = float(num_str.replace(",", ""))
                 cur = "USD" if sym == "$" else "INR"
-                # Sanity bounds: exclude EMI/accessories (< ₹350 or < $15) unless budget category
                 if cur == "INR" and val < 350:
                     continue
                 if cur == "USD" and val < 15:
@@ -1096,63 +1384,113 @@ def extract_retailer_offers(
                 extracted_prices.append((val, cur))
 
             if extracted_prices:
-                # For single-product listings, prefer the primary price (avoid MRP strike-through if sale price exists)
                 chosen_val, chosen_cur = extracted_prices[0]
+                orig_val = None
                 if len(extracted_prices) >= 2 and extracted_prices[1][0] < extracted_prices[0][0] * 0.99:
-                    # Often snippets show "₹74,900 ₹69,999" (MRP then sale price)
                     if "mrp" in snippet_window.lower() or "regular price" in snippet_window.lower() or "%" in snippet_window:
+                        orig_val = extracted_prices[0][0]
                         chosen_val, chosen_cur = extracted_prices[1]
 
                 disc_match = re.search(r"(\d{1,2}%\s*off)", snippet_window + " " + src.title, re.IGNORECASE)
-                variant = detect_storage_variant(title_and_snippet) or "Standard"
-                key = (src.source_name.lower(), round(chosen_val, 2), variant)
+                attrs = extract_variant_attributes(src.title)
+                if not attrs["storage"] and not attrs["ram"]:
+                    snip_attrs = extract_variant_attributes(snippet_window)
+                    attrs["storage"] = snip_attrs["storage"]
+                    attrs["ram"] = snip_attrs["ram"]
+                    attrs["colour"] = attrs["colour"] or snip_attrs["colour"]
+                    attrs["model_number"] = attrs["model_number"] or snip_attrs["model_number"]
+                    parts = [p for p in (attrs["storage"], f"{attrs['ram']} RAM" if attrs["ram"] else None, attrs["colour"]) if p]
+                    if parts:
+                        attrs["variant_label"] = " • ".join(parts)
+                        attrs["variant_key"] = "|".join([(attrs["storage"] or "").lower(), (attrs["ram"] or "").lower(), (attrs["colour"] or "").lower(), attrs["condition"]])
+                        attrs["variant_specified"] = True
+
+                # Only assign canonical retailer ID strictly from verified URL domain
+                r_id, r_display = normalize_retailer(raw_name=src.source_name, url=src.url, allow_text_inference=False)
+                r_rating, r_reviews = (src.rating, src.reviews) if src.rating else detect_rating_and_reviews(snippet)
+                offer_status = "VERIFIED"
+                if attrs["condition"] != query_attrs["condition"]:
+                    offer_status = "PARTIALLY_VERIFIED"
+
+                key = (r_id, round(chosen_val, 2), attrs["variant_key"])
                 if key not in seen_keys:
                     seen_keys.add(key)
                     offers.append({
-                        "retailer": src.source_name,
+                        "retailer_id": r_id,
+                        "retailer": r_display,
+                        "direct_retailer": True,
+                        "product_title": src.title[:160] or target_query[:120],
+                        "exact_model": target_query if not is_discovery else target_query[:120],
                         "model": target_query if not is_discovery else target_query[:120],
-                        "variant": variant,
+                        "variant": attrs["variant_label"],
+                        "variant_key": attrs["variant_key"],
+                        "storage": attrs["storage"],
+                        "ram": attrs["ram"],
+                        "colour": attrs["colour"],
+                        "condition": attrs["condition"],
+                        "model_number": attrs["model_number"],
+                        "variant_specified": attrs["variant_specified"],
                         "price": chosen_val,
+                        "original_price": orig_val,
+                        "original_price_display": format_price(orig_val, chosen_cur) if orig_val else None,
                         "price_display": format_price(chosen_val, chosen_cur),
                         "currency": chosen_cur,
                         "discount": disc_match.group(1) if disc_match else None,
+                        "rating": r_rating,
+                        "reviews": r_reviews,
                         "availability": "Listed at retailer (verify stock at checkout)",
                         "product_url": src.url,
-                        "source_name": src.source_name,
+                        "source_name": r_display,
                         "source_url": src.url,
                         "retrieved_at": src.retrieved_at,
-                        "verification_status": "VERIFIED",
+                        "verification_status": offer_status,
                     })
             continue
 
         # Case C: Reputable Tech Price Comparison Tables (91mobiles, Smartprix, Gadgets360)
+        # Never attribute indirect publication URLs to a direct retailer ID
         if src.source_tier == "reputable_tech" and not is_discovery:
-            # Look for explicit "Retailer ₹XX,XXX" pairs inside comparison snippets
             retailer_patterns = [
-                ("Amazon India", r"Amazon(?:\s*India)?[^₹\n]{0,25}₹\s*([\d,]{4,8})"),
-                ("Flipkart", r"Flipkart[^₹\n]{0,25}₹\s*([\d,]{4,8})"),
-                ("Croma", r"Croma[^₹\n]{0,25}₹\s*([\d,]{4,8})"),
-                ("Samsung India", r"Samsung(?:\s*India)?[^₹\n]{0,25}₹\s*([\d,]{4,8})"),
-                ("Reliance Digital", r"Reliance\s*Digital[^₹\n]{0,25}₹\s*([\d,]{4,8})"),
+                ("amazon_india", "Amazon India", r"Amazon(?:\s*India)?[^₹\n]{0,25}₹\s*([\d,]{4,8})"),
+                ("flipkart", "Flipkart", r"Flipkart[^₹\n]{0,25}₹\s*([\d,]{4,8})"),
+                ("croma", "Croma", r"Croma[^₹\n]{0,25}₹\s*([\d,]{4,8})"),
+                ("samsung_official", "Samsung India", r"Samsung(?:\s*India)?[^₹\n]{0,25}₹\s*([\d,]{4,8})"),
+                ("reliance_digital", "Reliance Digital", r"Reliance\s*Digital[^₹\n]{0,25}₹\s*([\d,]{4,8})"),
             ]
-            for r_name, pat in retailer_patterns:
+            for r_id, r_name, pat in retailer_patterns:
                 for m in re.finditer(pat, src.snippet, re.IGNORECASE):
                     val = float(m.group(1).replace(",", ""))
                     if val < 400:
                         continue
-                    variant = detect_storage_variant(src.snippet[:m.start() + 30]) or "Standard"
-                    key = (r_name.lower(), round(val, 2), variant)
+                    attrs = extract_variant_attributes(src.snippet[max(0, m.start() - 40):m.start() + 40])
+                    rep_id = f"reported_{r_id}"
+                    key = (rep_id, round(val, 2), attrs["variant_key"])
                     if key not in seen_keys:
                         seen_keys.add(key)
                         offers.append({
+                            "retailer_id": rep_id,
                             "retailer": f"{r_name} (via {src.source_name})",
+                            "direct_retailer": False,
+                            "product_title": src.title[:160] or target_query[:120],
+                            "exact_model": target_query,
                             "model": target_query,
-                            "variant": variant,
+                            "variant": attrs["variant_label"],
+                            "variant_key": attrs["variant_key"],
+                            "storage": attrs["storage"],
+                            "ram": attrs["ram"],
+                            "colour": attrs["colour"],
+                            "condition": attrs["condition"],
+                            "model_number": attrs["model_number"],
+                            "variant_specified": attrs["variant_specified"],
                             "price": val,
+                            "original_price": None,
+                            "original_price_display": None,
                             "price_display": format_price(val, "INR"),
                             "currency": "INR",
                             "discount": None,
-                            "availability": f"Reported by {src.source_name}",
+                            "rating": None,
+                            "reviews": None,
+                            "availability": f"Reported by {src.source_name} (indirect reference)",
                             "product_url": src.url,
                             "source_name": src.source_name,
                             "source_url": src.url,
@@ -1160,7 +1498,7 @@ def extract_retailer_offers(
                             "verification_status": "PARTIALLY_VERIFIED",
                         })
 
-    # Sort offers: verified Tier-1 retailers first, then lowest price within currency
+    # Sort offers: direct verified retailers first, then lowest price within currency
     offers.sort(key=lambda o: (0 if o["verification_status"] == "VERIFIED" else 1, 0 if o["currency"] == "INR" else 1, o["price"]))
     return offers, {
         "rating": best_rating,
@@ -1683,23 +2021,24 @@ def _retrieve_evidence_for_target(
                 SOURCE_CACHE.pop(cache_key, None)
 
     store_clause = ""
+    store_domains = get_domains_for_store(store_filter)
     if store_filter and store_filter not in ("Any store", "All Stores"):
         store_clause = f" {store_filter}"
 
     if is_discovery:
         search_q = f"{target_query}{store_clause} price India"
-        domains = [
+        domains = store_domains or [
             "boat-lifestyle.com", "amazon.in", "flipkart.com", "croma.com",
-            "91mobiles.com", "smartprix.com", "gadgets360.com", "apple.com",
-            "samsung.com", "sony.co.in", "oneplus.in",
+            "reliancedigital.in", "vijaysales.com", "91mobiles.com", "smartprix.com",
+            "gadgets360.com", "apple.com", "samsung.com", "sony.co.in", "oneplus.in",
         ]
     else:
         search_q = f"{target_query}{store_clause} price India specifications"
-        domains = [
+        domains = store_domains or [
             "apple.com", "samsung.com", "sony.co.in", "boat-lifestyle.com",
             "flipkart.com", "amazon.in", "croma.com", "reliancedigital.in",
-            "91mobiles.com", "smartprix.com", "gadgets360.com", "gsmarena.com",
-            "macrumors.com", "9to5mac.com",
+            "vijaysales.com", "91mobiles.com", "smartprix.com", "gadgets360.com",
+            "gsmarena.com", "macrumors.com", "9to5mac.com",
         ]
 
     raw_sources, images = provider.search(
@@ -2013,7 +2352,11 @@ def run_verified_product_research(
     if not synth_products:
         synth_products = _extract_deterministic_fallback_claims(clean_query, all_sources, []).get("products", [])
 
+    target_retailer_id = store_filter_to_retailer_id(store_filter)
+    query_variant = intent.get("variant") or extract_variant_attributes(clean_query)
+
     items: list[dict[str, Any]] = []
+    seen_product_keys: set[str] = set()
     for idx, prod_claim in enumerate(synth_products[:6]):
         if not isinstance(prod_claim, dict):
             continue
@@ -2034,13 +2377,58 @@ def run_verified_product_research(
                 is_discovery=True,
             )
         else:
-            prod_offers = bundle["offers"]
+            prod_offers = list(bundle["offers"])
             prod_meta = bundle["offer_meta"]
+
+        # Strict retailer filtering on offers: only keep verified direct offers matching selected store
+        if target_retailer_id:
+            prod_offers = [
+                o for o in prod_offers
+                if o.get("direct_retailer", True) and (
+                    o.get("retailer_id") == target_retailer_id
+                    or (target_retailer_id == "amazon_india" and o.get("retailer_id") == "amazon")
+                )
+            ]
+
+        # Separate exact-variant verified offers from partially verified or variant-mismatched offers
+        exact_verified_offers = [
+            o for o in prod_offers
+            if o.get("verification_status") == "VERIFIED" and o.get("condition", "new") == query_variant["condition"]
+        ]
+        # Group exact verified offers by primary storage/variant so differing variants (e.g. 128 GB vs 512 GB) are NEVER blended into one range
+        primary_variant_label = query_variant["variant_label"] if query_variant["variant_specified"] else "Standard"
+        comparable_offers = exact_verified_offers
+        variant_comparison_note = None
+        if len(exact_verified_offers) > 1:
+            distinct_storages = [o["storage"] for o in exact_verified_offers if o.get("storage")]
+            if query_variant["storage"]:
+                matched_storage = [o for o in exact_verified_offers if (o.get("storage") or "").lower() == query_variant["storage"].lower()]
+                if matched_storage:
+                    comparable_offers = matched_storage
+                    primary_variant_label = matched_storage[0]["variant"]
+            elif len(set(distinct_storages)) > 1:
+                # Choose storage group of the lowest verified offer (or most common specified variant)
+                first_storage = exact_verified_offers[0].get("storage") or distinct_storages[0]
+                same_storage_group = [o for o in exact_verified_offers if o.get("storage") == first_storage]
+                other_storage_offers = [o for o in exact_verified_offers if o.get("storage") != first_storage]
+                for oo in other_storage_offers:
+                    if not oo.get("storage"):
+                        oo["verification_status"] = "PARTIALLY_VERIFIED"
+                comparable_offers = same_storage_group
+                primary_variant_label = same_storage_group[0]["variant"] if same_storage_group else first_storage
+                variant_comparison_note = f"Primary price shown for {first_storage} variant; other variants listed separately."
+            elif exact_verified_offers[0].get("variant") and exact_verified_offers[0]["variant"] != "Standard":
+                primary_variant_label = exact_verified_offers[0]["variant"]
+        elif len(exact_verified_offers) == 1 and exact_verified_offers[0].get("variant") != "Standard":
+            primary_variant_label = exact_verified_offers[0]["variant"]
+
+        if not comparable_offers and prod_offers:
+            comparable_offers = prod_offers[:1]
 
         facts = build_fact_verifications(
             claims=prod_claim,
             sources_by_url=b_sources_by_url,
-            offers=prod_offers,
+            offers=comparable_offers,
             rating=prod_meta["rating"],
             reviews=prod_meta["reviews"],
             out_of_stock_retailers=prod_meta["out_of_stock_retailers"],
@@ -2049,11 +2437,11 @@ def run_verified_product_research(
 
         overall_status = compute_overall_verification_status(
             facts=facts,
-            offers=prod_offers,
+            offers=comparable_offers,
             has_sources=bool(b_sources),
         )
 
-        # Determine 3-state pricing (Phase 6)
+        # Determine 3-state pricing (Phase 6) using ONLY comparable same-variant offers
         fact_map = {f["fact"]: f for f in facts}
         release_val = str(fact_map.get("release_status", {}).get("value") or "").lower()
         is_unreleased = any(tok in release_val for tok in ("unreleased", "rumored", "rumoured", "unannounced"))
@@ -2062,20 +2450,27 @@ def run_verified_product_research(
         estimate_ref_date = sanitize_untrusted_text(str(prod_claim.get("estimate_reference_date") or ""), 64) or None
         est_range = sanitize_untrusted_text(str(prod_claim.get("estimated_price_range") or ""), 120) or None
 
-        if prod_offers:
-            top_offer = prod_offers[0]
+        lowest_verified_price = None
+        highest_verified_price = None
+
+        if comparable_offers:
+            top_offer = comparable_offers[0]
             price_display = top_offer["price_display"]
-            if len(prod_offers) > 1:
-                distinct_currencies = {o["currency"] for o in prod_offers}
-                if len(distinct_currencies) == 1:
-                    low_p = min(o["price"] for o in prod_offers)
-                    high_p = max(o["price"] for o in prod_offers)
-                    if high_p > low_p:
-                        price_display = f"{format_price(low_p, top_offer['currency'])} – {format_price(high_p, top_offer['currency'])}"
+            distinct_currencies = {o["currency"] for o in comparable_offers}
+            if len(distinct_currencies) == 1:
+                low_p = min(o["price"] for o in comparable_offers)
+                high_p = max(o["price"] for o in comparable_offers)
+                lowest_verified_price = low_p
+                highest_verified_price = high_p
+                if len(comparable_offers) > 1 and high_p > low_p:
+                    price_display = f"{format_price(low_p, top_offer['currency'])} – {format_price(high_p, top_offer['currency'])}"
+            else:
+                lowest_verified_price = top_offer["price"]
+                highest_verified_price = top_offer["price"]
             price_status = "verified_from_source"
             numeric_price = top_offer["price"]
             currency = top_offer["currency"]
-            store_display = top_offer["retailer"] if len(prod_offers) == 1 else f"{top_offer['retailer']} (+{len(prod_offers) - 1} more)"
+            store_display = top_offer["retailer"] if len(prod_offers) == 1 else f"{top_offer['retailer']} ({len(prod_offers)} offers)"
             product_url = top_offer["product_url"]
             estimate_reason_unverified = None
         elif is_unreleased:
@@ -2088,6 +2483,16 @@ def run_verified_product_research(
             estimate_basis = None
             estimate_ref_date = None
             estimate_reason_unverified = None
+        elif target_retailer_id:
+            price_display = "Live price unavailable"
+            price_status = "unavailable"
+            numeric_price = None
+            currency = "INR"
+            store_display = store_filter
+            product_url = b_sources[0].url if (b_sources and store_filter_to_retailer_id(b_sources[0].source_name) == target_retailer_id) else None
+            estimate_basis = None
+            estimate_ref_date = None
+            estimate_reason_unverified = f"No verified live offer retrieved from {store_filter}."
         elif est_range and estimate_basis:
             price_display = est_range if "est" in est_range.lower() else f"Est. {est_range}"
             price_status = "ai_estimate"
@@ -2109,8 +2514,8 @@ def run_verified_product_research(
 
         # Only include verified real thumbnail URL from matching offer source or retrieved image list
         thumb = None
-        if prod_offers and prod_offers[0].get("source_url"):
-            offer_url = prod_offers[0]["source_url"]
+        if comparable_offers and comparable_offers[0].get("source_url"):
+            offer_url = comparable_offers[0]["source_url"]
             for rs in b_sources:
                 if rs.url == offer_url and rs.image_url and is_safe_public_url(rs.image_url):
                     thumb = rs.image_url
@@ -2123,7 +2528,6 @@ def run_verified_product_research(
         if not thumb and idx == 0 and all_images and not is_discovery:
             thumb = all_images[0]
 
-        # Build verified specs list strictly from verified/partially verified facts + evidence-grounded specs
         verified_specs = [
             f"{f['label']}: {f['value']}"
             for f in facts
@@ -2159,11 +2563,25 @@ def run_verified_product_research(
         brand_val = fact_map.get("brand", {}).get("value") or prod_claim.get("brand")
         model_val = fact_map.get("model", {}).get("value") or prod_claim.get("model")
         cat_val = fact_map.get("category", {}).get("value") or prod_claim.get("category")
+        title_clean = sanitize_untrusted_text(str(prod_claim.get("title") or clean_query), 240)
+        dedup_key = re.sub(r"[^a-z0-9]+", "", f"{brand_val or ''}{model_val or title_clean}".lower())
+        if dedup_key and dedup_key in seen_product_keys:
+            continue
+        if dedup_key:
+            seen_product_keys.add(dedup_key)
 
+        item_attrs = extract_variant_attributes(f"{title_clean} {primary_variant_label}")
         items.append({
             "brand": brand_val,
             "model": model_val,
-            "title": sanitize_untrusted_text(str(prod_claim.get("title") or clean_query), 240),
+            "exact_model": model_val or title_clean,
+            "variant": primary_variant_label,
+            "storage": query_variant["storage"] or item_attrs["storage"],
+            "ram": query_variant["ram"] or item_attrs["ram"],
+            "colour": query_variant["colour"] or item_attrs["colour"],
+            "condition": query_variant["condition"],
+            "model_number": query_variant["model_number"] or item_attrs["model_number"],
+            "title": title_clean,
             "category": cat_val,
             "specs": final_specs[:6],
             "pros": [sanitize_untrusted_text(str(p), 160) for p in (prod_claim.get("pros") or []) if isinstance(p, str) and p.strip()][:4],
@@ -2174,6 +2592,9 @@ def run_verified_product_research(
             "price_status": price_status,
             "numeric_price": numeric_price,
             "extracted_price": numeric_price,
+            "lowest_verified_price": lowest_verified_price,
+            "highest_verified_price": highest_verified_price,
+            "variant_comparison_note": variant_comparison_note,
             "currency": currency,
             "estimate_basis": estimate_basis,
             "estimate_reference_date": estimate_ref_date,
@@ -2196,6 +2617,16 @@ def run_verified_product_research(
             "excluded_results_count": bundle["excluded_count"],
             "excluded_reasons": bundle["excluded_reasons"],
         })
+
+    if is_discovery and len(items) > 1:
+        # Rank discovery items by verified offer presence, verified spec depth, and lower price
+        items.sort(
+            key=lambda it: (
+                0 if it["retailer_offers"] else 1,
+                -it.get("verified_facts_count", 0),
+                it["lowest_verified_price"] if it.get("lowest_verified_price") is not None else 9_999_999.0,
+            )
+        )
 
     retrieved_at = bundles[0]["retrieved_at"] if bundles else utc_now_iso()
     top_sources = [
@@ -2250,11 +2681,16 @@ def verify_price_for_alert(
     product: str,
     store: str = "Any store",
     target_price: float | None = None,
+    exact_variant: str | None = None,
     provider: BaseSearchProvider | None = None,
 ) -> dict[str, Any]:
     """Retrieve a real, verified retailer price for a price alert using the active search provider."""
     active_provider = provider or select_search_provider()
-    norm_query = normalize_product_name(product)
+    query_with_variant = product.strip()
+    if exact_variant and exact_variant.lower() not in ("standard", "variant unspecified", ""):
+        if exact_variant.lower() not in query_with_variant.lower():
+            query_with_variant = f"{query_with_variant} {exact_variant}"
+    norm_query = normalize_product_name(query_with_variant)
     bundle = _retrieve_evidence_for_target(
         provider=active_provider,
         target_query=norm_query,
@@ -2267,10 +2703,16 @@ def verify_price_for_alert(
     if not offers:
         raise LookupError(f"No verified INR retailer price found for '{product}' ({store}).")
 
-    # Filter by preferred store if specified
-    if store and store not in ("Any store", "All Stores"):
-        store_lower = store.lower()
-        matching_store_offers = [o for o in offers if store_lower in o["retailer"].lower()]
+    # Filter strictly by preferred store using canonical retailer ID
+    target_r_id = store_filter_to_retailer_id(store)
+    if target_r_id:
+        matching_store_offers = [
+            o for o in offers
+            if o.get("direct_retailer", True) and (
+                o.get("retailer_id") == target_r_id
+                or (target_r_id == "amazon_india" and o.get("retailer_id") == "amazon")
+            )
+        ]
         if not matching_store_offers:
             raise LookupError(f"No verified price found specifically on {store} for '{product}'.")
         offers = matching_store_offers
@@ -2289,7 +2731,10 @@ def verify_price_for_alert(
     return {
         "price": best["price"],
         "source": best["retailer"],
+        "retailer_id": best.get("retailer_id"),
         "title": best["model"],
+        "variant": best.get("variant"),
         "url": best["product_url"],
+        "verification_status": best.get("verification_status", "VERIFIED"),
         "retrieved_at": best["retrieved_at"],
     }

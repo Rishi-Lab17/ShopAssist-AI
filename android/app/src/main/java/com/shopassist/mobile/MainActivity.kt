@@ -2,11 +2,14 @@ package com.shopassist.mobile
 
 import android.content.Intent
 import android.graphics.Color
+import android.graphics.Typeface
 import android.net.Uri
 import android.os.Bundle
+import android.view.Gravity
 import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.View
+import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.ArrayAdapter
@@ -36,23 +39,32 @@ import com.google.android.material.card.MaterialCardView
 import com.google.android.material.chip.Chip
 import com.google.android.material.chip.ChipGroup
 import com.google.android.material.textfield.TextInputEditText
+import com.google.android.material.textfield.TextInputLayout
 import com.shopassist.mobile.data.api.ApiHttpException
 import com.shopassist.mobile.data.models.ChatMessage
+import com.shopassist.mobile.data.models.DailyPriceSummary
 import com.shopassist.mobile.data.models.MessageSender
 import com.shopassist.mobile.data.models.PriceAlertItem
+import com.shopassist.mobile.data.models.PriceUpdateEvent
+import com.shopassist.mobile.data.models.ProductResearchResponse
 import com.shopassist.mobile.data.models.ProductSearchResult
+import com.shopassist.mobile.data.models.RetailerOffer
 import com.shopassist.mobile.data.repository.ShopAssistRepository
 import com.shopassist.mobile.ui.alerts.AlertsAdapter
 import com.shopassist.mobile.ui.chat.ChatAdapter
 import com.shopassist.mobile.ui.compare.CompareErrorClassifier
 import com.shopassist.mobile.ui.compare.CompareStatusFormatter
+import com.shopassist.mobile.ui.compare.OfferSortOption
+import com.shopassist.mobile.ui.compare.PriceStyle
 import com.shopassist.mobile.ui.compare.ProductAdapter
 import com.shopassist.mobile.ui.compare.ProductCardUiMapper
-import com.shopassist.mobile.ui.compare.ProductDetailsFormatter
+import com.shopassist.mobile.ui.compare.RetailerFilterEngine
+import com.shopassist.mobile.ui.compare.VerificationStyle
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.util.Locale
 
 class MainActivity : AppCompatActivity() {
 
@@ -76,6 +88,17 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnErrorSettings: Button
 
     // Dashboard UI
+    private lateinit var etDashboardSearch: EditText
+    private lateinit var btnDashboardSearch: MaterialButton
+    private lateinit var chipCatSmartphones: Chip
+    private lateinit var chipCatHeadphones: Chip
+    private lateinit var chipCatLaptops: Chip
+    private lateinit var chipCatAudio: Chip
+    private lateinit var tvDashboardAlertsCount: TextView
+    private lateinit var tvDashboardLatestPriceChange: TextView
+    private lateinit var btnDashboardViewAlerts: MaterialButton
+    private lateinit var llDashboardRecentSection: LinearLayout
+    private lateinit var llDashboardRecentContainer: LinearLayout
     private lateinit var ivDashboardStatusDot: ImageView
     private lateinit var tvDashboardStatusTitle: TextView
     private lateinit var tvDashboardServerUrl: TextView
@@ -98,12 +121,16 @@ class MainActivity : AppCompatActivity() {
     private lateinit var etCompareQuery: EditText
     private lateinit var btnCompareSearch: MaterialButton
     private lateinit var cgStoreFilter: ChipGroup
+    private lateinit var cgOfferSort: ChipGroup
     private lateinit var pbCompareLoading: ProgressBar
     private lateinit var tvCompareStatus: TextView
     private lateinit var cardCompareSummary: MaterialCardView
     private lateinit var tvCompareSummary: TextView
     private lateinit var rvCompareProducts: RecyclerView
     private lateinit var llCompareEmptyState: LinearLayout
+    private lateinit var tvCompareEmptyTitle: TextView
+    private lateinit var tvCompareEmptyMessage: TextView
+    private lateinit var btnCompareResetFilter: MaterialButton
     private lateinit var llCompareErrorState: LinearLayout
     private lateinit var tvCompareErrorTitle: TextView
     private lateinit var tvCompareErrorMessage: TextView
@@ -111,12 +138,17 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnCompareConfigure: MaterialButton
     private lateinit var productAdapter: ProductAdapter
     private var selectedStore: String = "All Stores"
+    private var selectedSortOption: OfferSortOption = OfferSortOption.LOWEST_PRICE
+    private var unfilteredResearchResponse: ProductResearchResponse? = null
+    private var activeSearchGeneration: Long = 0L
     private var lastResearchSummary: String = ""
     private var lastResearchDisclaimer: String = ""
 
     // Alerts UI
     private lateinit var tvAlertsHeaderTitle: TextView
     private lateinit var btnCreateAlert: MaterialButton
+    private lateinit var btnCheckAllAlerts: MaterialButton
+    private lateinit var btnViewPriceUpdates: MaterialButton
     private lateinit var srlAlerts: SwipeRefreshLayout
     private lateinit var llAlertsEmptyState: LinearLayout
     private lateinit var llAlertsErrorState: LinearLayout
@@ -126,6 +158,12 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnAlertsConfigure: MaterialButton
     private lateinit var rvPriceAlerts: RecyclerView
     private lateinit var alertsAdapter: AlertsAdapter
+
+    // In-App Tracking / Reopen Check State
+    private var cachedAlerts: List<PriceAlertItem> = emptyList()
+    private var lastDailySummary: DailyPriceSummary? = null
+    private var isAutoCheckInProgress = false
+    private var activeUpdatesDialog: AlertDialog? = null
 
     // Polling & Back Press
     private var healthCheckJob: Job? = null
@@ -145,7 +183,6 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        // Switch from splash theme to active app theme before view inflation
         setTheme(R.style.Theme_ShopAssist)
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
@@ -163,13 +200,16 @@ class MainActivity : AppCompatActivity() {
         setupErrorHandling()
         setupBackNavigation()
 
-        // Start health monitor and check backend
         startHealthPolling()
-        loadPriceAlerts(silent = true)
+        loadPriceAlerts(silent = true, checkPendingPopup = false)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        runReopenPriceCheckIfDue()
     }
 
     private fun setupEdgeToEdgeInsets() {
-        // Enforce dark status bar and navigation bar icons for legibility against white/light bars
         androidx.core.view.WindowCompat.getInsetsController(window, window.decorView).apply {
             isAppearanceLightStatusBars = true
             isAppearanceLightNavigationBars = true
@@ -182,7 +222,6 @@ class MainActivity : AppCompatActivity() {
             )
             val navBarInsets = insets.getInsets(WindowInsetsCompat.Type.navigationBars())
 
-            // Ensure the top app bar starts below the system status bar and display cutout
             appBar.setPadding(
                 appBar.paddingLeft,
                 statusBarInsets.top,
@@ -190,7 +229,6 @@ class MainActivity : AppCompatActivity() {
                 appBar.paddingBottom
             )
 
-            // Ensure the bottom navigation bar is not obscured by the system navigation bar
             bottomNavigation.setPadding(
                 bottomNavigation.paddingLeft,
                 bottomNavigation.paddingTop,
@@ -203,7 +241,6 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun initViews() {
-        // Top Bar
         appBar = findViewById(R.id.app_bar)
         imgStatusDot = findViewById(R.id.img_status_dot)
         tvConnectionStatus = findViewById(R.id.tv_connection_status)
@@ -216,7 +253,6 @@ class MainActivity : AppCompatActivity() {
         btnAbout.setOnClickListener { showAboutDialog() }
         btnSettings.setOnClickListener { showServerConfigDialog() }
 
-        // Navigation
         viewFlipper = findViewById(R.id.viewFlipper)
         bottomNavigation = findViewById(R.id.bottom_navigation)
         errorContainer = findViewById(R.id.error_container)
@@ -225,6 +261,17 @@ class MainActivity : AppCompatActivity() {
         btnErrorSettings = findViewById(R.id.btn_error_settings)
 
         // Dashboard
+        etDashboardSearch = findViewById(R.id.etDashboardSearch)
+        btnDashboardSearch = findViewById(R.id.btnDashboardSearch)
+        chipCatSmartphones = findViewById(R.id.chipCatSmartphones)
+        chipCatHeadphones = findViewById(R.id.chipCatHeadphones)
+        chipCatLaptops = findViewById(R.id.chipCatLaptops)
+        chipCatAudio = findViewById(R.id.chipCatAudio)
+        tvDashboardAlertsCount = findViewById(R.id.tvDashboardAlertsCount)
+        tvDashboardLatestPriceChange = findViewById(R.id.tvDashboardLatestPriceChange)
+        btnDashboardViewAlerts = findViewById(R.id.btnDashboardViewAlerts)
+        llDashboardRecentSection = findViewById(R.id.llDashboardRecentSection)
+        llDashboardRecentContainer = findViewById(R.id.llDashboardRecentContainer)
         ivDashboardStatusDot = findViewById(R.id.ivDashboardStatusDot)
         tvDashboardStatusTitle = findViewById(R.id.tvDashboardStatusTitle)
         tvDashboardServerUrl = findViewById(R.id.tvDashboardServerUrl)
@@ -246,12 +293,16 @@ class MainActivity : AppCompatActivity() {
         etCompareQuery = findViewById(R.id.etCompareQuery)
         btnCompareSearch = findViewById(R.id.btnCompareSearch)
         cgStoreFilter = findViewById(R.id.cgStoreFilter)
+        cgOfferSort = findViewById(R.id.cgOfferSort)
         pbCompareLoading = findViewById(R.id.pbCompareLoading)
         tvCompareStatus = findViewById(R.id.tvCompareStatus)
         cardCompareSummary = findViewById(R.id.cardCompareSummary)
         tvCompareSummary = findViewById(R.id.tvCompareSummary)
         rvCompareProducts = findViewById(R.id.rvCompareProducts)
         llCompareEmptyState = findViewById(R.id.llCompareEmptyState)
+        tvCompareEmptyTitle = findViewById(R.id.tvCompareEmptyTitle)
+        tvCompareEmptyMessage = findViewById(R.id.tvCompareEmptyMessage)
+        btnCompareResetFilter = findViewById(R.id.btnCompareResetFilter)
         llCompareErrorState = findViewById(R.id.llCompareErrorState)
         tvCompareErrorTitle = findViewById(R.id.tvCompareErrorTitle)
         tvCompareErrorMessage = findViewById(R.id.tvCompareErrorMessage)
@@ -261,6 +312,8 @@ class MainActivity : AppCompatActivity() {
         // Alerts
         tvAlertsHeaderTitle = findViewById(R.id.tvAlertsHeaderTitle)
         btnCreateAlert = findViewById(R.id.btnCreateAlert)
+        btnCheckAllAlerts = findViewById(R.id.btnCheckAllAlerts)
+        btnViewPriceUpdates = findViewById(R.id.btnViewPriceUpdates)
         srlAlerts = findViewById(R.id.srlAlerts)
         llAlertsEmptyState = findViewById(R.id.llAlertsEmptyState)
         llAlertsErrorState = findViewById(R.id.llAlertsErrorState)
@@ -283,6 +336,10 @@ class MainActivity : AppCompatActivity() {
                             performProductSearch(forceRefresh = true)
                         }
                     }
+                    SCREEN_DASHBOARD -> {
+                        loadPriceAlerts(silent = true)
+                        renderRecentResearch()
+                    }
                 }
                 Toast.makeText(this@MainActivity, "ShopAssist connection refreshed.", Toast.LENGTH_SHORT).show()
             } finally {
@@ -296,6 +353,7 @@ class MainActivity : AppCompatActivity() {
             when (item.itemId) {
                 R.id.navigation_home -> {
                     switchScreen(SCREEN_DASHBOARD)
+                    renderRecentResearch()
                     true
                 }
                 R.id.navigation_chat -> {
@@ -308,7 +366,7 @@ class MainActivity : AppCompatActivity() {
                 }
                 R.id.navigation_alerts -> {
                     switchScreen(SCREEN_ALERTS)
-                    loadPriceAlerts()
+                    loadPriceAlerts(silent = true, checkPendingPopup = false)
                     true
                 }
                 else -> false
@@ -323,20 +381,152 @@ class MainActivity : AppCompatActivity() {
         hideKeyboard()
     }
 
+    private fun launchSearchFromHome(query: String) {
+        val clean = query.trim()
+        if (clean.isEmpty()) return
+        etDashboardSearch.setText("")
+        etCompareQuery.setText(clean)
+        bottomNavigation.selectedItemId = R.id.navigation_compare
+        performProductSearch(forceRefresh = false)
+    }
+
     private fun setupDashboard() {
         tvDashboardServerUrl.text = repository.serverUrl
         btnDashboardConfigure.setOnClickListener { showServerConfigDialog() }
 
+        btnDashboardSearch.setOnClickListener {
+            val q = etDashboardSearch.text.toString().trim()
+            if (q.isEmpty()) {
+                Toast.makeText(this, "Enter a product name to search.", Toast.LENGTH_SHORT).show()
+            } else {
+                launchSearchFromHome(q)
+            }
+        }
+
+        etDashboardSearch.setOnEditorActionListener { _, actionId, event ->
+            if (actionId == EditorInfo.IME_ACTION_SEARCH ||
+                (event?.keyCode == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_DOWN)
+            ) {
+                val q = etDashboardSearch.text.toString().trim()
+                if (q.isNotEmpty()) launchSearchFromHome(q)
+                true
+            } else {
+                false
+            }
+        }
+
+        chipCatSmartphones.setOnClickListener { launchSearchFromHome("Best smartphones under ₹30,000") }
+        chipCatHeadphones.setOnClickListener { launchSearchFromHome("Best wireless headphones under ₹5,000") }
+        chipCatLaptops.setOnClickListener { launchSearchFromHome("Best laptops under ₹60,000") }
+        chipCatAudio.setOnClickListener { launchSearchFromHome("Sony WH-1000XM5") }
+
+        btnDashboardViewAlerts.setOnClickListener {
+            bottomNavigation.selectedItemId = R.id.navigation_alerts
+        }
+
         cardActionChat.setOnClickListener {
             bottomNavigation.selectedItemId = R.id.navigation_chat
         }
-
         cardActionCompare.setOnClickListener {
             bottomNavigation.selectedItemId = R.id.navigation_compare
         }
-
         cardActionAlerts.setOnClickListener {
             bottomNavigation.selectedItemId = R.id.navigation_alerts
+        }
+
+        renderRecentResearch()
+    }
+
+    private fun updateDashboardAlertsSummary(alerts: List<PriceAlertItem>) {
+        tvDashboardAlertsCount.text = "Saved Price Alerts (${alerts.size}/7)"
+        if (alerts.isEmpty()) {
+            tvDashboardLatestPriceChange.text = "No active price alerts yet. Track any product to monitor drops."
+            return
+        }
+        val targetHits = alerts.count { it.alerted || it.status.equals("target_reached", ignoreCase = true) }
+        val droppedAlert = alerts.firstOrNull {
+            val initP = it.initialVerifiedPrice
+            val curP = it.lastVerifiedPrice ?: it.currentPrice
+            initP != null && curP != null && curP < initP - 1.0
+        }
+        tvDashboardLatestPriceChange.text = when {
+            targetHits > 0 -> "$targetHits alert(s) have reached your target price!"
+            droppedAlert != null -> {
+                val diff = (droppedAlert.initialVerifiedPrice ?: 0.0) - (droppedAlert.lastVerifiedPrice ?: droppedAlert.currentPrice ?: 0.0)
+                String.format(
+                    Locale("en", "IN"),
+                    "Recent drop: %s down ₹%,.0f",
+                    droppedAlert.product,
+                    diff
+                )
+            }
+            else -> "Monitoring ${alerts.size} item(s). Tap Alerts to view history or check prices."
+        }
+    }
+
+    private fun renderRecentResearch() {
+        val recent = repository.getRecentResearch()
+        llDashboardRecentContainer.removeAllViews()
+        if (recent.isEmpty()) {
+            llDashboardRecentSection.visibility = View.GONE
+            return
+        }
+        llDashboardRecentSection.visibility = View.VISIBLE
+        val density = resources.displayMetrics.density
+        fun dp(v: Int): Int = (v * density).toInt()
+
+        recent.take(4).forEach { item ->
+            val row = MaterialCardView(this).apply {
+                radius = dp(12).toFloat()
+                cardElevation = 0f
+                strokeWidth = dp(1)
+                strokeColor = Color.parseColor("#DCE2ED")
+                setCardBackgroundColor(Color.WHITE)
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = dp(8) }
+                isClickable = true
+                isFocusable = true
+                setOnClickListener { launchSearchFromHome(item.query) }
+            }
+
+            val inner = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(12), dp(10), dp(12), dp(10))
+            }
+
+            val textCol = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            textCol.addView(TextView(this).apply {
+                text = item.title
+                setTextColor(Color.parseColor("#19233A"))
+                textSize = 13.5f
+                setTypeface(null, Typeface.BOLD)
+                maxLines = 1
+            })
+            textCol.addView(TextView(this).apply {
+                text = "${item.store} • ${item.priceDisplay}"
+                setTextColor(Color.parseColor("#6F7B91"))
+                textSize = 12f
+                maxLines = 1
+            })
+
+            val actionLabel = TextView(this).apply {
+                text = "Search →"
+                setTextColor(Color.parseColor("#315EEA"))
+                textSize = 12f
+                setTypeface(null, Typeface.BOLD)
+                setPadding(dp(8), 0, 0, 0)
+            }
+
+            inner.addView(textCol)
+            inner.addView(actionLabel)
+            row.addView(inner)
+            llDashboardRecentContainer.addView(row)
         }
     }
 
@@ -348,7 +538,6 @@ class MainActivity : AppCompatActivity() {
         rvChatMessages.layoutManager = layoutManager
         rvChatMessages.adapter = chatAdapter
 
-        // Initial welcome message
         chatAdapter.addMessage(
             ChatMessage(
                 sender = MessageSender.ASSISTANT,
@@ -356,12 +545,12 @@ class MainActivity : AppCompatActivity() {
             )
         )
 
-        btnSendChat.setOnClickListener {
-            sendUserChatMessage()
-        }
+        btnSendChat.setOnClickListener { sendUserChatMessage() }
 
         etChatMessage.setOnEditorActionListener { _, actionId, event ->
-            if (actionId == EditorInfo.IME_ACTION_SEND || (event?.keyCode == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_DOWN)) {
+            if (actionId == EditorInfo.IME_ACTION_SEND ||
+                (event?.keyCode == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_DOWN)
+            ) {
                 sendUserChatMessage()
                 true
             } else {
@@ -388,11 +577,9 @@ class MainActivity : AppCompatActivity() {
         etChatMessage.setText("")
         chatAdapter.addMessage(ChatMessage(sender = MessageSender.USER, text = text))
 
-        // Disable input to prevent duplicate submission
         btnSendChat.isEnabled = false
         etChatMessage.isEnabled = false
 
-        // Add typing indicator
         chatAdapter.addMessage(
             ChatMessage(
                 sender = MessageSender.ASSISTANT,
@@ -412,7 +599,7 @@ class MainActivity : AppCompatActivity() {
                 }.onFailure { error ->
                     val errorMsg = error.message ?: "Connection error"
                     val formattedMsg = if (errorMsg.contains("10.0.2.2") && !repository.isRunningOnEmulator()) {
-                        "Connection notice: 10.0.2.2 is only accessible inside an emulator. Please open Settings and select 'PC Wi-Fi (LAN)' with your PC's IP address (e.g. http://192.168.31.5:5000)."
+                        "Connection notice: 10.0.2.2 is only accessible inside an emulator. Please open Settings and select 'PC Wi-Fi (LAN)'."
                     } else if (error is ApiHttpException) {
                         "ShopAssist AI notice: $errorMsg"
                     } else {
@@ -443,32 +630,48 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun openExternalUrl(url: String?) {
+        if (!ProductCardUiMapper.isSafeHttpUrl(url) || url.isNullOrBlank()) {
+            Toast.makeText(this, "No valid retailer URL available.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        } catch (e: Exception) {
+            Toast.makeText(this, "Could not open browser: ${e.message}", Toast.LENGTH_SHORT).show()
+        }
+    }
+
     private fun setupCompare() {
         productAdapter = ProductAdapter(
             scope = lifecycleScope,
             onVisitStoreClick = { product ->
-                val url = product.productUrl
-                if (ProductCardUiMapper.isSafeHttpUrl(url) && !url.isNullOrBlank()) {
-                    try {
-                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
-                        startActivity(intent)
-                    } catch (e: Exception) {
-                        Toast.makeText(this, "Could not open browser: ${e.message}", Toast.LENGTH_SHORT).show()
-                    }
+                if (ProductCardUiMapper.isSafeHttpUrl(product.productUrl)) {
+                    openExternalUrl(product.productUrl)
                 } else {
                     showProductResearchDetailsDialog(product)
                 }
             },
             onSetAlertClick = { product ->
+                val leadOffer = product.retailerOffers.firstOrNull()
+                val prefillPrice = product.lowestVerifiedPrice?.let { String.format(Locale.US, "%.0f", it) }
+                    ?: leadOffer?.price?.let { String.format(Locale.US, "%.0f", it) }
+                    ?: product.price
                 showCreateAlertDialog(
-                    prefillProduct = product.title,
-                    prefillPrice = product.price,
-                    prefillStore = product.store,
-                    prefillUrl = product.productUrl ?: ""
+                    prefillProduct = product.exactModel ?: product.title,
+                    prefillVariant = product.variant?.takeIf { !it.equals("Standard", ignoreCase = true) } ?: "",
+                    prefillPrice = prefillPrice,
+                    prefillStore = leadOffer?.retailer ?: product.store,
+                    prefillUrl = leadOffer?.productUrl ?: product.productUrl ?: "",
+                    prefillCurrentPrice = product.lowestVerifiedPrice ?: leadOffer?.price,
+                    prefillCurrentSource = leadOffer?.retailer
                 )
             },
             onDetailsClick = { product ->
                 showProductResearchDetailsDialog(product)
+            },
+            onOfferUrlClick = { offer ->
+                openExternalUrl(offer.productUrl)
             }
         )
         rvCompareProducts.layoutManager = LinearLayoutManager(this)
@@ -479,25 +682,21 @@ class MainActivity : AppCompatActivity() {
             tvCompareSummary.maxLines = if (isCollapsed) 20 else 2
         }
 
-        btnCompareSearch.setOnClickListener {
-            performProductSearch()
-        }
+        btnCompareSearch.setOnClickListener { performProductSearch(forceRefresh = false) }
 
         etCompareQuery.setOnEditorActionListener { _, actionId, _ ->
             if (actionId == EditorInfo.IME_ACTION_SEARCH) {
-                performProductSearch()
+                performProductSearch(forceRefresh = false)
                 true
             } else {
                 false
             }
         }
 
-        btnCompareRetry.setOnClickListener {
-            performProductSearch(forceRefresh = true)
-        }
-
-        btnCompareConfigure.setOnClickListener {
-            showServerConfigDialog()
+        btnCompareRetry.setOnClickListener { performProductSearch(forceRefresh = true) }
+        btnCompareConfigure.setOnClickListener { showServerConfigDialog() }
+        btnCompareResetFilter.setOnClickListener {
+            cgStoreFilter.check(R.id.chipStoreAll)
         }
 
         cgStoreFilter.setOnCheckedStateChangeListener { _, checkedIds ->
@@ -518,19 +717,50 @@ class MainActivity : AppCompatActivity() {
                 checkedIds.contains(R.id.chipStoreBestBuy) -> "Best Buy"
                 else -> "All Stores"
             }
-            if (etCompareQuery.text.isNotBlank()) {
-                performProductSearch()
+
+            val query = etCompareQuery.text.toString().trim()
+            val cachedBase = unfilteredResearchResponse
+            if (query.isNotBlank() && cachedBase != null && cachedBase.query.equals(query, ignoreCase = true)) {
+                val filteredLocal = RetailerFilterEngine.filterAndSortItems(
+                    cachedBase.items,
+                    selectedStore,
+                    selectedSortOption
+                )
+                if (filteredLocal.isNotEmpty() || RetailerFilterEngine.isAllStores(selectedStore)) {
+                    renderCompareResults(query, cachedBase, filteredLocal)
+                } else {
+                    // Store had 0 offers in cached general results: query backend with store focus
+                    performProductSearch(forceRefresh = false, preserveUnfilteredBase = true)
+                }
+            } else if (query.isNotBlank()) {
+                performProductSearch(forceRefresh = false)
+            }
+        }
+
+        cgOfferSort.setOnCheckedStateChangeListener { _, checkedIds ->
+            selectedSortOption = when {
+                checkedIds.contains(R.id.chipSortHighestPrice) -> OfferSortOption.HIGHEST_PRICE
+                checkedIds.contains(R.id.chipSortRetailerName) -> OfferSortOption.RETAILER_NAME
+                checkedIds.contains(R.id.chipSortRecent) -> OfferSortOption.RECENTLY_CHECKED
+                else -> OfferSortOption.LOWEST_PRICE
+            }
+            val query = etCompareQuery.text.toString().trim()
+            val base = unfilteredResearchResponse
+            if (base != null && query.isNotBlank()) {
+                val sorted = RetailerFilterEngine.filterAndSortItems(base.items, selectedStore, selectedSortOption)
+                renderCompareResults(query, base, sorted)
             }
         }
     }
 
-    private fun performProductSearch(forceRefresh: Boolean = false) {
+    private fun performProductSearch(forceRefresh: Boolean = false, preserveUnfilteredBase: Boolean = false) {
         val query = etCompareQuery.text.toString().trim()
         if (query.isEmpty()) {
             Toast.makeText(this, "Please enter a product name to search.", Toast.LENGTH_SHORT).show()
             return
         }
 
+        val requestGen = ++activeSearchGeneration
         hideKeyboard()
         pbCompareLoading.visibility = View.VISIBLE
         llCompareEmptyState.visibility = View.GONE
@@ -538,34 +768,36 @@ class MainActivity : AppCompatActivity() {
         cardCompareSummary.visibility = View.GONE
         tvCompareStatus.text = if (forceRefresh) {
             "Rechecking live sources for \"$query\"..."
+        } else if (!RetailerFilterEngine.isAllStores(selectedStore)) {
+            "Searching $selectedStore offers for \"$query\"..."
         } else {
-            "Verifying \"$query\" across web sources..."
+            "Verifying \"$query\" across retailer & official sources..."
         }
 
         lifecycleScope.launch {
             try {
                 val result = repository.researchProducts(query, selectedStore, refresh = forceRefresh)
+                if (requestGen != activeSearchGeneration) return@launch
                 result.onSuccess { res ->
+                    if (!preserveUnfilteredBase || RetailerFilterEngine.isAllStores(selectedStore)) {
+                        unfilteredResearchResponse = res
+                    }
                     lastResearchSummary = res.comparisonSummary
                     lastResearchDisclaimer = res.disclaimer
-                    productAdapter.submitList(res.items)
-                    tvCompareStatus.text = CompareStatusFormatter.formatResultsStatus(query, res)
-                    if (res.items.isEmpty()) {
-                        rvCompareProducts.visibility = View.GONE
-                        llCompareEmptyState.visibility = View.VISIBLE
-                        cardCompareSummary.visibility = View.GONE
-                    } else {
-                        rvCompareProducts.visibility = View.VISIBLE
-                        llCompareEmptyState.visibility = View.GONE
-                        if (res.comparisonSummary.isNotBlank()) {
-                            tvCompareSummary.maxLines = 2
-                            tvCompareSummary.text = res.comparisonSummary
-                            cardCompareSummary.visibility = View.VISIBLE
-                        } else {
-                            cardCompareSummary.visibility = View.GONE
-                        }
+
+                    if (res.items.isNotEmpty() && RetailerFilterEngine.isAllStores(selectedStore)) {
+                        repository.recordRecentResearch(query, res.items.first())
+                        renderRecentResearch()
                     }
+
+                    val filtered = RetailerFilterEngine.filterAndSortItems(
+                        res.items,
+                        selectedStore,
+                        selectedSortOption
+                    )
+                    renderCompareResults(query, res, filtered)
                 }.onFailure { error ->
+                    if (requestGen != activeSearchGeneration) return@launch
                     rvCompareProducts.visibility = View.GONE
                     llCompareEmptyState.visibility = View.GONE
                     cardCompareSummary.visibility = View.GONE
@@ -580,6 +812,7 @@ class MainActivity : AppCompatActivity() {
                     tvCompareStatus.text = errorUi.statusText
                 }
             } catch (e: Exception) {
+                if (requestGen != activeSearchGeneration) return@launch
                 rvCompareProducts.visibility = View.GONE
                 llCompareEmptyState.visibility = View.GONE
                 cardCompareSummary.visibility = View.GONE
@@ -588,88 +821,380 @@ class MainActivity : AppCompatActivity() {
                 tvCompareErrorMessage.text = "Unexpected error: ${e.message}"
                 tvCompareStatus.text = "Research error: ${e.message}"
             } finally {
-                pbCompareLoading.visibility = View.GONE
+                if (requestGen == activeSearchGeneration) {
+                    pbCompareLoading.visibility = View.GONE
+                }
+            }
+        }
+    }
+
+    private fun renderCompareResults(
+        query: String,
+        response: ProductResearchResponse,
+        displayedItems: List<ProductSearchResult>
+    ) {
+        productAdapter.submitList(displayedItems)
+        tvCompareStatus.text = CompareStatusFormatter.formatResultsStatus(
+            query = query,
+            response = response,
+            displayedCount = displayedItems.size,
+            selectedStore = selectedStore
+        )
+
+        if (displayedItems.isEmpty()) {
+            rvCompareProducts.visibility = View.GONE
+            llCompareEmptyState.visibility = View.VISIBLE
+            cardCompareSummary.visibility = View.GONE
+            if (!RetailerFilterEngine.isAllStores(selectedStore)) {
+                tvCompareEmptyTitle.text = "No $selectedStore Offers Found"
+                tvCompareEmptyMessage.text = "No verified offers from $selectedStore matched \"$query\"."
+                btnCompareResetFilter.visibility = View.VISIBLE
+            } else {
+                tvCompareEmptyTitle.text = "No Products Found"
+                tvCompareEmptyMessage.text = "Try searching with a broader product name or check spelling."
+                btnCompareResetFilter.visibility = View.GONE
+            }
+        } else {
+            rvCompareProducts.visibility = View.VISIBLE
+            llCompareEmptyState.visibility = View.GONE
+            if (response.comparisonSummary.isNotBlank()) {
+                tvCompareSummary.maxLines = 2
+                tvCompareSummary.text = response.comparisonSummary
+                cardCompareSummary.visibility = View.VISIBLE
+            } else {
+                cardCompareSummary.visibility = View.GONE
             }
         }
     }
 
     private fun showProductResearchDetailsDialog(product: ProductSearchResult) {
-        val body = ProductDetailsFormatter.formatDetailsBody(
-            product = product,
-            comparisonSummary = lastResearchSummary,
-            disclaimer = lastResearchDisclaimer
-        )
+        val dialogView = LayoutInflater.from(this).inflate(R.layout.dialog_product_details, null)
+        val ui = ProductCardUiMapper.map(product)
+        val density = resources.displayMetrics.density
+        fun dp(v: Int): Int = (v * density).toInt()
 
-        val builder = AlertDialog.Builder(this)
-            .setTitle(product.title)
-            .setMessage(body)
-            .setPositiveButton("Close", null)
-
-        val firstSafeUrl = product.sources.firstOrNull { ProductCardUiMapper.isSafeHttpUrl(it.url) }?.url
-            ?: product.sourceUrls.firstOrNull { ProductCardUiMapper.isSafeHttpUrl(it.url) }?.url
-            ?: product.productUrl?.takeIf { ProductCardUiMapper.isSafeHttpUrl(it) }
-
-        if (!firstSafeUrl.isNullOrBlank()) {
-            builder.setNeutralButton("Open Source") { _, _ ->
-                try {
-                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(firstSafeUrl)))
-                } catch (e: Exception) {
-                    Toast.makeText(this, "Could not open source link: ${e.message}", Toast.LENGTH_SHORT).show()
-                }
+        val tvBadge = dialogView.findViewById<TextView>(R.id.tvPdVerificationBadge)
+        tvBadge.text = ui.verificationBadgeText
+        when (ui.verificationStyle) {
+            VerificationStyle.VERIFIED -> {
+                tvBadge.setBackgroundResource(R.drawable.bg_badge_green)
+                tvBadge.setTextColor(Color.parseColor("#1B8A5A"))
+            }
+            VerificationStyle.PARTIALLY_VERIFIED -> {
+                tvBadge.setBackgroundResource(R.drawable.bg_badge_blue)
+                tvBadge.setTextColor(Color.parseColor("#315EEA"))
+            }
+            VerificationStyle.UNVERIFIED -> {
+                tvBadge.setBackgroundResource(R.drawable.bg_badge_amber)
+                tvBadge.setTextColor(Color.parseColor("#B45309"))
+            }
+            VerificationStyle.CONFLICTING -> {
+                tvBadge.setBackgroundResource(R.drawable.bg_badge_red)
+                tvBadge.setTextColor(Color.parseColor("#B91C1C"))
+            }
+            VerificationStyle.UNAVAILABLE -> {
+                tvBadge.setBackgroundResource(R.drawable.bg_badge_neutral)
+                tvBadge.setTextColor(Color.parseColor("#475569"))
             }
         }
-        builder.show()
+
+        val tvVariantBadge = dialogView.findViewById<TextView>(R.id.tvPdVariantBadge)
+        if (ui.variantBadgeText != null) {
+            tvVariantBadge.visibility = View.VISIBLE
+            tvVariantBadge.text = ui.variantBadgeText
+        }
+
+        dialogView.findViewById<TextView>(R.id.tvPdBrandModel).apply {
+            if (ui.brandModelSubtitle != null) {
+                visibility = View.VISIBLE
+                text = ui.brandModelSubtitle
+            } else {
+                visibility = View.GONE
+            }
+        }
+        dialogView.findViewById<TextView>(R.id.tvPdTitle).text = ui.title
+        dialogView.findViewById<TextView>(R.id.tvPdPrice).text = ui.priceText
+        dialogView.findViewById<TextView>(R.id.tvPdPriceNote).text = buildString {
+            append(ui.priceSubtext)
+            if (product.lowestVerifiedPrice != null && product.highestVerifiedPrice != null &&
+                product.highestVerifiedPrice > product.lowestVerifiedPrice + 1.0
+            ) {
+                val delta = product.highestVerifiedPrice - product.lowestVerifiedPrice
+                append("\nRetailer spread: ${RetailerFilterEngine.formatInrAmount(delta)} difference across matching offers")
+            }
+        }
+        val tvVarNote = dialogView.findViewById<TextView>(R.id.tvPdVariantNote)
+        if (ui.variantComparisonNote != null) {
+            tvVarNote.visibility = View.VISIBLE
+            tvVarNote.text = ui.variantComparisonNote
+        }
+
+        // Verified Offers
+        val llVerified = dialogView.findViewById<LinearLayout>(R.id.llPdVerifiedOffers)
+        val tvVerifiedHeader = dialogView.findViewById<TextView>(R.id.tvPdOffersHeader)
+        if (ui.verifiedOffers.isNotEmpty()) {
+            tvVerifiedHeader.visibility = View.VISIBLE
+            tvVerifiedHeader.text = "VERIFIED RETAILER OFFERS (${ui.verifiedOffers.size})"
+            llVerified.visibility = View.VISIBLE
+            ui.verifiedOffers.forEach { offer ->
+                llVerified.addView(buildDetailOfferRow(offer, isPartial = false, dp = ::dp))
+            }
+        }
+
+        // Partially Verified Offers
+        val llPartial = dialogView.findViewById<LinearLayout>(R.id.llPdPartialOffers)
+        val tvPartialHeader = dialogView.findViewById<TextView>(R.id.tvPdPartialHeader)
+        if (ui.partialOffers.isNotEmpty()) {
+            tvPartialHeader.visibility = View.VISIBLE
+            tvPartialHeader.text = "PARTIALLY VERIFIED / REPORTED OFFERS (${ui.partialOffers.size})"
+            llPartial.visibility = View.VISIBLE
+            ui.partialOffers.forEach { offer ->
+                llPartial.addView(buildDetailOfferRow(offer, isPartial = true, dp = ::dp))
+            }
+        }
+
+        // Verified Facts / Specs
+        val llFacts = dialogView.findViewById<LinearLayout>(R.id.llPdFacts)
+        if (product.verifiedFacts.isNotEmpty()) {
+            product.verifiedFacts.forEach { fact ->
+                val (statusLbl, _) = ProductCardUiMapper.formatVerificationLabel(fact.status)
+                val valText = fact.value?.takeIf { it.isNotBlank() } ?: "Unavailable"
+                val srcText = fact.sourceName?.let { " ($it)" } ?: ""
+                val rowTv = TextView(this).apply {
+                    text = "• ${fact.label}: $valText [$statusLbl]$srcText"
+                    setTextColor(Color.parseColor("#19233A"))
+                    textSize = 12.5f
+                    setPadding(0, dp(3), 0, dp(3))
+                    if (ProductCardUiMapper.isSafeHttpUrl(fact.sourceUrl)) {
+                        setTextColor(Color.parseColor("#315EEA"))
+                        setOnClickListener { openExternalUrl(fact.sourceUrl) }
+                    }
+                }
+                llFacts.addView(rowTv)
+            }
+        } else if (product.specs.isNotEmpty()) {
+            product.specs.forEach { s ->
+                llFacts.addView(TextView(this).apply {
+                    text = "• $s"
+                    setTextColor(Color.parseColor("#19233A"))
+                    textSize = 12.5f
+                    setPadding(0, dp(2), 0, dp(2))
+                })
+            }
+        } else {
+            llFacts.addView(TextView(this).apply {
+                text = "Detailed specs not retrieved for this item."
+                setTextColor(Color.parseColor("#6F7B91"))
+                textSize = 12.5f
+            })
+        }
+
+        // Insights
+        val insightsText = buildString {
+            if (product.pros.isNotEmpty()) {
+                append("STRENGTHS\n")
+                product.pros.forEach { append("+ $it\n") }
+            }
+            if (product.cons.isNotEmpty()) {
+                append("\nTRADE-OFFS\n")
+                product.cons.forEach { append("- $it\n") }
+            }
+            if (!product.bestFor.isNullOrBlank()) {
+                append("\nBest For: ${product.bestFor}\n")
+            }
+            if (lastResearchSummary.isNotBlank()) {
+                append("\nVERDICT\n$lastResearchSummary")
+            }
+        }.trim()
+        val tvInsights = dialogView.findViewById<TextView>(R.id.tvPdInsights)
+        if (insightsText.isNotEmpty()) {
+            tvInsights.visibility = View.VISIBLE
+            tvInsights.text = insightsText
+        }
+
+        // Clickable Sources
+        val llSources = dialogView.findViewById<LinearLayout>(R.id.llPdSources)
+        if (product.sources.isNotEmpty()) {
+            product.sources.forEach { src ->
+                llSources.addView(TextView(this).apply {
+                    text = "↗ ${src.name} — ${src.supportedInfo}"
+                    setTextColor(Color.parseColor("#315EEA"))
+                    textSize = 12.5f
+                    setPadding(0, dp(4), 0, dp(4))
+                    setOnClickListener { openExternalUrl(src.url) }
+                })
+            }
+        } else if (product.sourceUrls.isNotEmpty()) {
+            product.sourceUrls.forEach { src ->
+                llSources.addView(TextView(this).apply {
+                    text = "↗ ${src.title}"
+                    setTextColor(Color.parseColor("#315EEA"))
+                    textSize = 12.5f
+                    setPadding(0, dp(4), 0, dp(4))
+                    setOnClickListener { openExternalUrl(src.url) }
+                })
+            }
+        } else {
+            llSources.addView(TextView(this).apply {
+                text = "No external sources retrieved."
+                setTextColor(Color.parseColor("#6F7B91"))
+                textSize = 12f
+            })
+        }
+
+        val dialog = AlertDialog.Builder(this)
+            .setView(dialogView)
+            .create()
+
+        dialogView.findViewById<MaterialButton>(R.id.btnPdSetAlert).setOnClickListener {
+            dialog.dismiss()
+            val leadOffer = product.retailerOffers.firstOrNull()
+            val prefillPrice = product.lowestVerifiedPrice?.let { String.format(Locale.US, "%.0f", it) }
+                ?: leadOffer?.price?.let { String.format(Locale.US, "%.0f", it) }
+                ?: product.price
+            showCreateAlertDialog(
+                prefillProduct = product.exactModel ?: product.title,
+                prefillVariant = product.variant?.takeIf { !it.equals("Standard", ignoreCase = true) } ?: "",
+                prefillPrice = prefillPrice,
+                prefillStore = leadOffer?.retailer ?: product.store,
+                prefillUrl = leadOffer?.productUrl ?: product.productUrl ?: "",
+                prefillCurrentPrice = product.lowestVerifiedPrice ?: leadOffer?.price,
+                prefillCurrentSource = leadOffer?.retailer
+            )
+        }
+
+        dialogView.findViewById<MaterialButton>(R.id.btnPdCompare).setOnClickListener {
+            dialog.dismiss()
+            val baseModel = product.exactModel ?: product.model ?: product.title
+            etCompareQuery.setText("$baseModel vs ")
+            etCompareQuery.setSelection(etCompareQuery.text.length)
+            etCompareQuery.requestFocus()
+            bottomNavigation.selectedItemId = R.id.navigation_compare
+            Toast.makeText(this, "Enter the second product to compare.", Toast.LENGTH_SHORT).show()
+        }
+
+        dialogView.findViewById<MaterialButton>(R.id.btnPdClose).setOnClickListener {
+            dialog.dismiss()
+        }
+
+        dialog.show()
+    }
+
+    private fun buildDetailOfferRow(
+        offer: RetailerOffer,
+        isPartial: Boolean,
+        dp: (Int) -> Int
+    ): View {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundResource(R.drawable.bg_price_box)
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(6) }
+        }
+        val left = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val varLabel = offer.variant.takeIf { it.isNotBlank() && !it.equals("Standard", ignoreCase = true) }
+            ?.let { " ($it)" } ?: ""
+        left.addView(TextView(this).apply {
+            text = "${offer.retailer}$varLabel"
+            setTextColor(Color.parseColor("#19233A"))
+            textSize = 13f
+            setTypeface(null, Typeface.BOLD)
+        })
+        val sub = listOfNotNull(
+            offer.discount,
+            offer.availability,
+            offer.retrievedAt?.replace("T", " ")?.substringBefore("+")?.substringBefore(".")
+        ).joinToString(" • ")
+        if (sub.isNotBlank()) {
+            left.addView(TextView(this).apply {
+                text = sub
+                setTextColor(Color.parseColor("#6F7B91"))
+                textSize = 11f
+            })
+        }
+        val priceTv = TextView(this).apply {
+            text = offer.priceDisplay
+            setTextColor(if (isPartial) Color.parseColor("#B45309") else Color.parseColor("#1B8A5A"))
+            textSize = 14f
+            setTypeface(null, Typeface.BOLD)
+            setPadding(dp(8), 0, dp(8), 0)
+        }
+        row.addView(left)
+        row.addView(priceTv)
+
+        val safeUrl = offer.productUrl?.takeIf { ProductCardUiMapper.isSafeHttpUrl(it) }
+        if (safeUrl != null) {
+            row.addView(
+                MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
+                    text = "Open"
+                    textSize = 11f
+                    setPadding(dp(8), 0, dp(8), 0)
+                    setOnClickListener { openExternalUrl(safeUrl) }
+                }
+            )
+        }
+        return row
     }
 
     private fun setupAlerts() {
         alertsAdapter = AlertsAdapter(
-            onCheckNowClick = { alert ->
-                checkSingleAlert(alert)
-            },
-            onDeleteClick = { alert ->
-                confirmDeleteAlert(alert)
-            },
-            onItemClick = { alert ->
-                showAlertDetailsDialog(alert)
-            }
+            onCheckNowClick = { alert -> checkSingleAlert(alert) },
+            onDeleteClick = { alert -> confirmDeleteAlert(alert) },
+            onItemClick = { alert -> showAlertDetailsDialog(alert) },
+            onEditClick = { alert -> showEditAlertDialog(alert) },
+            onHistoryClick = { alert -> showPriceHistoryDialog(alert) }
         )
         rvPriceAlerts.layoutManager = LinearLayoutManager(this)
         rvPriceAlerts.adapter = alertsAdapter
 
         srlAlerts.setColorSchemeColors(Color.parseColor("#315EEA"))
         srlAlerts.setOnRefreshListener {
-            loadPriceAlerts(silent = false)
+            loadPriceAlerts(silent = false, checkPendingPopup = true)
         }
 
-        btnCreateAlert.setOnClickListener {
-            showCreateAlertDialog()
+        btnCreateAlert.setOnClickListener { showCreateAlertDialog() }
+        btnCheckAllAlerts.setOnClickListener { runCheckDuePriceAlerts(force = true, showDialogAlways = true) }
+        btnViewPriceUpdates.setOnClickListener {
+            showUpdatesOrSummaryDialog(emptyList(), lastDailySummary, forceShowSummary = true)
         }
 
-        btnAlertsRetry.setOnClickListener {
-            loadPriceAlerts(silent = false)
-        }
-
-        btnAlertsConfigure.setOnClickListener {
-            showServerConfigDialog()
-        }
+        btnAlertsRetry.setOnClickListener { loadPriceAlerts(silent = false) }
+        btnAlertsConfigure.setOnClickListener { showServerConfigDialog() }
     }
 
-    private fun loadPriceAlerts(silent: Boolean = false) {
+    private fun loadPriceAlerts(silent: Boolean = false, checkPendingPopup: Boolean = false) {
         if (!silent) srlAlerts.isRefreshing = true
 
         lifecycleScope.launch {
             try {
-                val result = repository.getPriceAlerts()
-                result.onSuccess { alerts ->
+                val result = repository.getPriceAlertsWithUpdates()
+                result.onSuccess { res ->
+                    cachedAlerts = res.alerts
                     llAlertsErrorState.visibility = View.GONE
-                    alertsAdapter.submitList(alerts)
-                    tvAlertsHeaderTitle.text = "Active Alerts (${alerts.size}/7)"
-                    if (alerts.isEmpty()) {
+                    alertsAdapter.submitList(res.alerts)
+                    tvAlertsHeaderTitle.text = "Active Alerts (${res.alerts.size}/${res.maxAlerts})"
+                    updateDashboardAlertsSummary(res.alerts)
+
+                    if (res.alerts.isEmpty()) {
                         llAlertsEmptyState.visibility = View.VISIBLE
                         rvPriceAlerts.visibility = View.GONE
                     } else {
                         llAlertsEmptyState.visibility = View.GONE
                         rvPriceAlerts.visibility = View.VISIBLE
+                    }
+
+                    if (checkPendingPopup) {
+                        val unseen = res.pendingUpdates.filterNot { repository.isEventDismissedLocally(it.id) }
+                        if (unseen.isNotEmpty()) {
+                            showUpdatesOrSummaryDialog(unseen, lastDailySummary, forceShowSummary = false)
+                        }
                     }
                 }.onFailure { error ->
                     val errorMsg = error.message ?: "Connection failed"
@@ -679,7 +1204,7 @@ class MainActivity : AppCompatActivity() {
                         llAlertsErrorState.visibility = View.VISIBLE
                         if (errorMsg.contains("10.0.2.2") && !repository.isRunningOnEmulator()) {
                             tvAlertsErrorTitle.text = "Physical Device Server Setup"
-                            tvAlertsErrorMessage.text = "The app is configured to use 10.0.2.2 which only works on emulators.\n\nTap Settings below to select your PC's Wi-Fi IP (e.g. http://192.168.31.5:5000)."
+                            tvAlertsErrorMessage.text = "The app is configured to use 10.0.2.2 which only works on emulators.\n\nTap Settings below to select Render Cloud or your PC IP."
                         } else {
                             tvAlertsErrorTitle.text = "Backend Unavailable"
                             tvAlertsErrorMessage.text = "Could not retrieve price alerts from ${repository.serverUrl}:\n$errorMsg"
@@ -704,6 +1229,267 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun runReopenPriceCheckIfDue() {
+        if (isAutoCheckInProgress) return
+        if (!repository.shouldRunAutoCheckNow()) return
+        runCheckDuePriceAlerts(force = false, showDialogAlways = false)
+    }
+
+    private fun runCheckDuePriceAlerts(force: Boolean, showDialogAlways: Boolean) {
+        if (isAutoCheckInProgress) return
+        isAutoCheckInProgress = true
+        if (force) progressBar.visibility = View.VISIBLE
+
+        lifecycleScope.launch {
+            try {
+                // Ensure any locally backed-up alerts exist on Render SQLite first
+                if (cachedAlerts.isEmpty()) {
+                    repository.getPriceAlertsWithUpdates().onSuccess {
+                        cachedAlerts = it.alerts
+                    }
+                }
+                val res = repository.checkDuePriceAlerts(force = force)
+                res.onSuccess { due ->
+                    cachedAlerts = due.alerts
+                    lastDailySummary = due.dailySummary
+                    alertsAdapter.submitList(due.alerts)
+                    tvAlertsHeaderTitle.text = "Active Alerts (${due.alerts.size}/7)"
+                    updateDashboardAlertsSummary(due.alerts)
+
+                    if (due.alerts.isEmpty()) {
+                        llAlertsEmptyState.visibility = View.VISIBLE
+                        rvPriceAlerts.visibility = View.GONE
+                    } else {
+                        llAlertsEmptyState.visibility = View.GONE
+                        rvPriceAlerts.visibility = View.VISIBLE
+                    }
+
+                    val unseenUpdates = due.pendingUpdates.filterNot { repository.isEventDismissedLocally(it.id) }
+                    val today = due.dailySummary?.date ?: ""
+                    val isNewDaySummary = today.isNotBlank() &&
+                        today != repository.lastDailySummaryDate &&
+                        (due.dailySummary?.totalMonitored ?: 0) > 0
+
+                    if (unseenUpdates.isNotEmpty() || isNewDaySummary || showDialogAlways) {
+                        if (isNewDaySummary) {
+                            repository.lastDailySummaryDate = today
+                        }
+                        showUpdatesOrSummaryDialog(unseenUpdates, due.dailySummary, forceShowSummary = showDialogAlways || isNewDaySummary)
+                    } else if (force && due.checkedCount == 0 && due.alerts.isEmpty()) {
+                        Toast.makeText(this@MainActivity, "No active alerts to check.", Toast.LENGTH_SHORT).show()
+                    }
+                }.onFailure { err ->
+                    if (force) {
+                        Toast.makeText(this@MainActivity, "Price check notice: ${err.message}", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            } finally {
+                isAutoCheckInProgress = false
+                if (force) progressBar.visibility = View.GONE
+            }
+        }
+    }
+
+    private fun showUpdatesOrSummaryDialog(
+        updates: List<PriceUpdateEvent>,
+        summary: DailyPriceSummary?,
+        forceShowSummary: Boolean
+    ) {
+        if (isFinishing || isDestroyed) return
+        activeUpdatesDialog?.dismiss()
+
+        val dialogView = LayoutInflater.from(this).inflate(R.layout.dialog_price_updates, null)
+        val tvTitle = dialogView.findViewById<TextView>(R.id.tvUpdatesDialogTitle)
+        val tvSubtitle = dialogView.findViewById<TextView>(R.id.tvUpdatesDialogSubtitle)
+        val tvSummaryBanner = dialogView.findViewById<TextView>(R.id.tvDailySummaryBanner)
+        val llContainer = dialogView.findViewById<LinearLayout>(R.id.llPriceUpdatesContainer)
+
+        val density = resources.displayMetrics.density
+        fun dp(v: Int): Int = (v * density).toInt()
+
+        tvTitle.text = if (updates.isNotEmpty()) "Your Price Updates" else "Your Daily Price Summary"
+        tvSubtitle.text = if (updates.isNotEmpty()) {
+            "${updates.size} verified price update(s) found for your tracked products."
+        } else {
+            "Summary of your monitored products and latest verified checks."
+        }
+
+        if (summary != null && (forceShowSummary || summary.totalMonitored > 0)) {
+            tvSummaryBanner.visibility = View.VISIBLE
+            tvSummaryBanner.text = buildString {
+                append("YOUR DAILY PRICE SUMMARY (${summary.date})\n")
+                append("• Monitored: ${summary.totalMonitored}  • Drops: ${summary.dropsCount}  • Increases: ${summary.increasesCount}\n")
+                append("• Unchanged: ${summary.unchangedCount}  • Unavailable: ${summary.unavailableCount}  • Targets Hit: ${summary.targetReachedCount}")
+                if (!summary.bestDropProduct.isNullOrBlank() && summary.bestDropDifference != null) {
+                    append(
+                        String.format(
+                            Locale("en", "IN"),
+                            "\n• Best drop: %s (₹%,.0f off on %s)",
+                            summary.bestDropProduct,
+                            kotlin.math.abs(summary.bestDropDifference),
+                            summary.bestDropRetailer ?: "retailer"
+                        )
+                    )
+                }
+            }
+        }
+
+        if (updates.isEmpty()) {
+            llContainer.addView(TextView(this).apply {
+                text = if (cachedAlerts.isEmpty()) {
+                    "You have no active price alerts yet. Track any product to receive in-app price drop summaries."
+                } else {
+                    "No new price changes since your last dismissed update."
+                }
+                setTextColor(Color.parseColor("#6F7B91"))
+                textSize = 13f
+                setPadding(0, dp(4), 0, dp(4))
+            })
+        } else {
+            updates.forEach { ev ->
+                val card = MaterialCardView(this).apply {
+                    radius = dp(12).toFloat()
+                    cardElevation = 0f
+                    strokeWidth = dp(1)
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply { bottomMargin = dp(8) }
+                    when {
+                        ev.outcome == "decreased" || ev.targetReached -> {
+                            strokeColor = Color.parseColor("#1B8A5A")
+                            setCardBackgroundColor(Color.parseColor("#E7F7ED"))
+                        }
+                        ev.outcome == "increased" -> {
+                            strokeColor = Color.parseColor("#B91C1C")
+                            setCardBackgroundColor(Color.parseColor("#FFF2F0"))
+                        }
+                        ev.outcome == "unavailable" -> {
+                            strokeColor = Color.parseColor("#B45309")
+                            setCardBackgroundColor(Color.parseColor("#FFFBEB"))
+                        }
+                        else -> {
+                            strokeColor = Color.parseColor("#DCE2ED")
+                            setCardBackgroundColor(Color.parseColor("#F8FAFC"))
+                        }
+                    }
+                }
+
+                val col = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(dp(12), dp(10), dp(12), dp(10))
+                }
+
+                val variantSuffix = ev.variant?.takeIf { it.isNotBlank() && !it.equals("Standard", ignoreCase = true) }
+                    ?.let { " ($it)" } ?: ""
+                col.addView(TextView(this).apply {
+                    text = "${ev.product}$variantSuffix"
+                    setTextColor(Color.parseColor("#19233A"))
+                    textSize = 14f
+                    setTypeface(null, Typeface.BOLD)
+                })
+
+                val outcomeDesc = when {
+                    ev.targetReached && ev.currentPrice != null ->
+                        "TARGET REACHED: ${AlertsAdapter.formatCurrency(ev.currentPrice)} (Target ${AlertsAdapter.formatCurrency(ev.targetPrice)})"
+                    ev.outcome == "decreased" && ev.currentPrice != null -> {
+                        val diffStr = ev.difference?.let { String.format(Locale("en", "IN"), "▼ ₹%,.0f", kotlin.math.abs(it)) } ?: "Dropped"
+                        "$diffStr • Now ${AlertsAdapter.formatCurrency(ev.currentPrice)}"
+                    }
+                    ev.outcome == "increased" && ev.currentPrice != null -> {
+                        val diffStr = ev.difference?.let { String.format(Locale("en", "IN"), "▲ ₹%,.0f", kotlin.math.abs(it)) } ?: "Increased"
+                        "$diffStr • Now ${AlertsAdapter.formatCurrency(ev.currentPrice)}"
+                    }
+                    ev.outcome == "unavailable" -> "Current verified price unavailable (not marked unchanged)"
+                    else -> "Unchanged at ${ev.currentPrice?.let { AlertsAdapter.formatCurrency(it) } ?: "N/A"}"
+                }
+                col.addView(TextView(this).apply {
+                    text = outcomeDesc
+                    setTextColor(
+                        when {
+                            ev.outcome == "decreased" || ev.targetReached -> Color.parseColor("#1B8A5A")
+                            ev.outcome == "increased" -> Color.parseColor("#B91C1C")
+                            ev.outcome == "unavailable" -> Color.parseColor("#B45309")
+                            else -> Color.parseColor("#475569")
+                        }
+                    )
+                    textSize = 12.5f
+                    setTypeface(null, Typeface.BOLD)
+                    setPadding(0, dp(3), 0, dp(2))
+                })
+
+                val prevStr = ev.previousPrice?.let { "Previous: ${AlertsAdapter.formatCurrency(it)}" } ?: ""
+                val retailerStr = ev.retailer ?: ev.sourceName ?: ""
+                val metaLine = listOf(retailerStr, prevStr).filter { it.isNotBlank() }.joinToString(" • ")
+                if (metaLine.isNotBlank()) {
+                    col.addView(TextView(this).apply {
+                        text = metaLine
+                        setTextColor(Color.parseColor("#6F7B91"))
+                        textSize = 11.5f
+                    })
+                }
+
+                val btnRow = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply { topMargin = dp(6) }
+                }
+                val btnDetails = MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
+                    text = "View Details"
+                    textSize = 11f
+                    setOnClickListener {
+                        cachedAlerts.firstOrNull { it.id == ev.alertId }?.let { alert ->
+                            showPriceHistoryDialog(alert)
+                        }
+                    }
+                }
+                btnRow.addView(btnDetails)
+
+                val safeUrl = ev.sourceUrl?.takeIf { ProductCardUiMapper.isSafeHttpUrl(it) }
+                if (safeUrl != null) {
+                    val btnRetailer = MaterialButton(this, null, com.google.android.material.R.attr.materialButtonStyle).apply {
+                        text = "View Retailer"
+                        textSize = 11f
+                        layoutParams = LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.WRAP_CONTENT,
+                            LinearLayout.LayoutParams.WRAP_CONTENT
+                        ).apply { marginStart = dp(8) }
+                        setOnClickListener { openExternalUrl(safeUrl) }
+                    }
+                    btnRow.addView(btnRetailer)
+                }
+
+                col.addView(btnRow)
+                card.addView(col)
+                llContainer.addView(card)
+            }
+        }
+
+        val eventIds = updates.map { it.id }
+        val builder = AlertDialog.Builder(this)
+            .setView(dialogView)
+            .setPositiveButton("Dismiss") { _, _ ->
+                if (eventIds.isNotEmpty()) {
+                    lifecycleScope.launch { repository.acknowledgePriceUpdates(eventIds, "dismissed") }
+                }
+            }
+            .setNeutralButton("Open Alerts") { _, _ ->
+                if (eventIds.isNotEmpty()) {
+                    lifecycleScope.launch { repository.acknowledgePriceUpdates(eventIds, "dismissed") }
+                }
+                bottomNavigation.selectedItemId = R.id.navigation_alerts
+            }
+            .setOnCancelListener {
+                if (eventIds.isNotEmpty()) {
+                    lifecycleScope.launch { repository.acknowledgePriceUpdates(eventIds, "dismissed") }
+                }
+            }
+
+        activeUpdatesDialog = builder.create().also { it.show() }
+    }
+
     private fun checkSingleAlert(alert: PriceAlertItem) {
         progressBar.visibility = View.VISIBLE
         lifecycleScope.launch {
@@ -714,7 +1500,7 @@ class MainActivity : AppCompatActivity() {
                     if (updatedAlert != null) {
                         alertsAdapter.updateAlert(updatedAlert)
                     }
-                    loadPriceAlerts(silent = true)
+                    loadPriceAlerts(silent = true, checkPendingPopup = true)
                 }.onFailure { error ->
                     Toast.makeText(this@MainActivity, "Price check notice: ${error.message}", Toast.LENGTH_LONG).show()
                 }
@@ -750,12 +1536,16 @@ class MainActivity : AppCompatActivity() {
 
     private fun showCreateAlertDialog(
         prefillProduct: String = "",
+        prefillVariant: String = "",
         prefillPrice: String = "",
         prefillStore: String = "Any store",
-        prefillUrl: String = ""
+        prefillUrl: String = "",
+        prefillCurrentPrice: Double? = null,
+        prefillCurrentSource: String? = null
     ) {
         val dialogView = LayoutInflater.from(this).inflate(R.layout.dialog_create_alert, null)
         val etProduct = dialogView.findViewById<TextInputEditText>(R.id.etAlertProduct)
+        val etVariant = dialogView.findViewById<TextInputEditText>(R.id.etAlertVariant)
         val etPrice = dialogView.findViewById<TextInputEditText>(R.id.etAlertPrice)
         val actvStore = dialogView.findViewById<AutoCompleteTextView>(R.id.actvAlertStore)
         val etUrl = dialogView.findViewById<TextInputEditText>(R.id.etAlertUrl)
@@ -765,6 +1555,7 @@ class MainActivity : AppCompatActivity() {
         actvStore.setAdapter(storeAdapter)
 
         if (prefillProduct.isNotBlank()) etProduct.setText(prefillProduct)
+        if (prefillVariant.isNotBlank()) etVariant.setText(prefillVariant)
         if (prefillUrl.isNotBlank()) etUrl.setText(prefillUrl)
         if (prefillStore.isNotBlank()) actvStore.setText(prefillStore, false)
         etEmail.setText(repository.savedEmail)
@@ -774,7 +1565,7 @@ class MainActivity : AppCompatActivity() {
             if (cleanPrice.isNotBlank()) {
                 val parsed = cleanPrice.toDoubleOrNull()
                 if (parsed != null && parsed > 0) {
-                    val suggestedTarget = String.format("%.2f", parsed * 0.95) // Suggest 5% lower target price
+                    val suggestedTarget = String.format(Locale.US, "%.0f", parsed * 0.95)
                     etPrice.setText(suggestedTarget)
                 }
             }
@@ -782,13 +1573,14 @@ class MainActivity : AppCompatActivity() {
 
         AlertDialog.Builder(this)
             .setView(dialogView)
-            .setPositiveButton("Create Alert", null) // Handle manually for validation
+            .setPositiveButton("Create Alert", null)
             .setNegativeButton("Cancel", null)
             .create()
             .apply {
                 show()
                 getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                     val product = etProduct.text.toString().trim()
+                    val variant = etVariant.text.toString().trim()
                     val priceStr = etPrice.text.toString().trim()
                     val store = actvStore.text.toString().trim().ifBlank { "Any store" }
                     val url = etUrl.text.toString().trim()
@@ -817,12 +1609,15 @@ class MainActivity : AppCompatActivity() {
                                 targetPrice = targetPrice,
                                 store = store,
                                 productUrl = url.takeIf { it.isNotBlank() },
-                                email = email.takeIf { it.isNotBlank() }
+                                email = email.takeIf { it.isNotBlank() },
+                                exactVariant = variant.takeIf { it.isNotBlank() },
+                                exactModel = product,
+                                currentPrice = prefillCurrentPrice,
+                                currentSource = prefillCurrentSource
                             )
                             result.onSuccess { created ->
-                                Toast.makeText(this@MainActivity, "Alert #${created.id} for '${created.product}' created!", Toast.LENGTH_LONG).show()
                                 loadPriceAlerts(silent = true)
-                                bottomNavigation.selectedItemId = R.id.navigation_alerts
+                                showAlertCreationConfirmationDialog(created)
                             }.onFailure { error ->
                                 Toast.makeText(this@MainActivity, "Creation failed: ${error.message}", Toast.LENGTH_LONG).show()
                             }
@@ -834,38 +1629,244 @@ class MainActivity : AppCompatActivity() {
             }
     }
 
+    private fun showAlertCreationConfirmationDialog(created: PriceAlertItem) {
+        val variantLine = created.exactVariant?.takeIf { it.isNotBlank() }?.let { "\nVariant: $it" } ?: ""
+        val currentLine = created.currentPrice?.let {
+            "\nInitial Verified Price: ${AlertsAdapter.formatCurrency(it)}"
+        } ?: "\nCurrent Price: Pending live verification"
+
+        AlertDialog.Builder(this)
+            .setTitle("Price Alert Created (#${created.id})")
+            .setMessage(
+                "Tracking: ${created.product}$variantLine\n" +
+                    "Retailer: ${created.store}\n" +
+                    "Target Price: ${AlertsAdapter.formatCurrency(created.targetPrice)}$currentLine\n\n" +
+                    "ShopAssist will monitor verified prices in-app when you reopen the app or check manually."
+            )
+            .setPositiveButton("Open Alerts") { _, _ ->
+                bottomNavigation.selectedItemId = R.id.navigation_alerts
+            }
+            .setNegativeButton("Done", null)
+            .show()
+    }
+
+    private fun showEditAlertDialog(alert: PriceAlertItem) {
+        val dialogView = LayoutInflater.from(this).inflate(R.layout.dialog_create_alert, null)
+        dialogView.findViewById<TextView>(R.id.tvCreateAlertDialogTitle).text = "Edit Price Alert #${alert.id}"
+        dialogView.findViewById<TextView>(R.id.tvCreateAlertDialogSubtitle).text =
+            "Update your target price, exact variant, or preferred retailer."
+
+        val etProduct = dialogView.findViewById<TextInputEditText>(R.id.etAlertProduct)
+        val etVariant = dialogView.findViewById<TextInputEditText>(R.id.etAlertVariant)
+        val etPrice = dialogView.findViewById<TextInputEditText>(R.id.etAlertPrice)
+        val actvStore = dialogView.findViewById<AutoCompleteTextView>(R.id.actvAlertStore)
+        val etUrl = dialogView.findViewById<TextInputEditText>(R.id.etAlertUrl)
+        dialogView.findViewById<TextInputLayout>(R.id.tilAlertEmail).visibility = View.GONE
+
+        etProduct.setText(alert.product)
+        etProduct.isEnabled = false
+        etVariant.setText(alert.exactVariant ?: "")
+        etPrice.setText(String.format(Locale.US, "%.0f", alert.targetPrice))
+        actvStore.setAdapter(ArrayAdapter(this, android.R.layout.simple_dropdown_item_1line, STORE_OPTIONS))
+        actvStore.setText(alert.store, false)
+        etUrl.setText(alert.productUrl ?: "")
+
+        AlertDialog.Builder(this)
+            .setView(dialogView)
+            .setPositiveButton("Save Changes", null)
+            .setNegativeButton("Cancel", null)
+            .create()
+            .apply {
+                show()
+                getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                    val targetPrice = etPrice.text.toString().trim().toDoubleOrNull()
+                    if (targetPrice == null || targetPrice <= 0.0) {
+                        etPrice.error = "Enter a valid target price greater than 0."
+                        return@setOnClickListener
+                    }
+                    val store = actvStore.text.toString().trim().ifBlank { "Any store" }
+                    val variant = etVariant.text.toString().trim()
+                    val url = etUrl.text.toString().trim()
+                    if (url.isNotEmpty() && !url.startsWith("http://") && !url.startsWith("https://")) {
+                        etUrl.error = "Product link must start with http:// or https://"
+                        return@setOnClickListener
+                    }
+
+                    dismiss()
+                    progressBar.visibility = View.VISIBLE
+                    lifecycleScope.launch {
+                        try {
+                            val res = repository.updatePriceAlert(
+                                alertId = alert.id,
+                                targetPrice = targetPrice,
+                                store = store,
+                                exactVariant = variant.takeIf { it.isNotBlank() },
+                                productUrl = url.takeIf { it.isNotBlank() }
+                            )
+                            res.onSuccess { updated ->
+                                alertsAdapter.updateAlert(updated)
+                                Toast.makeText(this@MainActivity, "Alert #${updated.id} updated.", Toast.LENGTH_SHORT).show()
+                                loadPriceAlerts(silent = true)
+                            }.onFailure { err ->
+                                Toast.makeText(this@MainActivity, "Update failed: ${err.message}", Toast.LENGTH_LONG).show()
+                            }
+                        } finally {
+                            progressBar.visibility = View.GONE
+                        }
+                    }
+                }
+            }
+    }
+
+    private fun showPriceHistoryDialog(alert: PriceAlertItem) {
+        val dialogView = LayoutInflater.from(this).inflate(R.layout.dialog_price_history, null)
+        val tvProduct = dialogView.findViewById<TextView>(R.id.tvHistoryProduct)
+        val tvStats = dialogView.findViewById<TextView>(R.id.tvHistoryStats)
+        val tvInsufficient = dialogView.findViewById<TextView>(R.id.tvHistoryInsufficient)
+        val llEntries = dialogView.findViewById<LinearLayout>(R.id.llHistoryEntriesContainer)
+
+        val variantStr = alert.exactVariant?.takeIf { it.isNotBlank() }?.let { " ($it)" } ?: ""
+        tvProduct.text = "${alert.product}$variantStr • ${alert.store}"
+
+        val dialog = AlertDialog.Builder(this)
+            .setView(dialogView)
+            .setPositiveButton("Check Now") { _, _ -> checkSingleAlert(alert) }
+            .setNegativeButton("Close", null)
+            .create()
+        dialog.show()
+
+        val density = resources.displayMetrics.density
+        fun dp(v: Int): Int = (v * density).toInt()
+
+        lifecycleScope.launch {
+            val res = repository.getPriceAlertHistory(alert.id)
+            res.onSuccess { histRes ->
+                val stats = histRes.stats
+                tvStats.text = buildString {
+                    append("Target: ${AlertsAdapter.formatCurrency(histRes.alert.targetPrice)}\n")
+                    append("Initial Verified: ${stats.initialPrice?.let { AlertsAdapter.formatCurrency(it) } ?: "Not recorded yet"}\n")
+                    append("Latest Verified: ${stats.latestPrice?.let { AlertsAdapter.formatCurrency(it) } ?: "Unavailable"}\n")
+                    append("Min / Max Verified: ${stats.minPrice?.let { AlertsAdapter.formatCurrency(it) } ?: "—"} / ${stats.maxPrice?.let { AlertsAdapter.formatCurrency(it) } ?: "—"}\n")
+                    append("Verified Checks: ${stats.verifiedObservations} (Total logs: ${stats.totalObservations})")
+                }
+
+                if (stats.verifiedObservations < 2) {
+                    tvInsufficient.visibility = View.VISIBLE
+                } else {
+                    tvInsufficient.visibility = View.GONE
+                }
+
+                llEntries.removeAllViews()
+                if (histRes.history.isEmpty()) {
+                    llEntries.addView(TextView(this@MainActivity).apply {
+                        text = "No verification checks recorded yet."
+                        setTextColor(Color.parseColor("#6F7B91"))
+                        textSize = 13f
+                    })
+                } else {
+                    histRes.history.forEach { entry ->
+                        val row = LinearLayout(this@MainActivity).apply {
+                            orientation = LinearLayout.VERTICAL
+                            setBackgroundResource(R.drawable.bg_price_box)
+                            setPadding(dp(10), dp(8), dp(10), dp(8))
+                            layoutParams = LinearLayout.LayoutParams(
+                                LinearLayout.LayoutParams.MATCH_PARENT,
+                                LinearLayout.LayoutParams.WRAP_CONTENT
+                            ).apply { bottomMargin = dp(6) }
+                        }
+
+                        val priceStr = entry.price?.let { AlertsAdapter.formatCurrency(it) } ?: "Price unavailable"
+                        val outcomeBadge = when (entry.outcome) {
+                            "decreased" -> entry.changePercent?.let { String.format(Locale.US, "▼ %.1f%%", kotlin.math.abs(it)) } ?: "Dropped"
+                            "increased" -> entry.changePercent?.let { String.format(Locale.US, "▲ +%.1f%%", kotlin.math.abs(it)) } ?: "Increased"
+                            "unavailable" -> "Unavailable"
+                            "initial" -> "Initial check"
+                            else -> "Unchanged"
+                        }
+                        row.addView(TextView(this@MainActivity).apply {
+                            text = "$priceStr  •  $outcomeBadge"
+                            setTextColor(
+                                when (entry.outcome) {
+                                    "decreased" -> Color.parseColor("#1B8A5A")
+                                    "increased" -> Color.parseColor("#B91C1C")
+                                    "unavailable" -> Color.parseColor("#B45309")
+                                    else -> Color.parseColor("#19233A")
+                                }
+                            )
+                            textSize = 13.5f
+                            setTypeface(null, Typeface.BOLD)
+                        })
+
+                        val meta = listOfNotNull(
+                            entry.retailer,
+                            AlertsAdapter.formatDisplayTimestamp(entry.retrievedAt)
+                        ).joinToString(" • ")
+                        row.addView(TextView(this@MainActivity).apply {
+                            text = meta
+                            setTextColor(Color.parseColor("#6F7B91"))
+                            textSize = 11.5f
+                        })
+
+                        if (ProductCardUiMapper.isSafeHttpUrl(entry.sourceUrl)) {
+                            row.setOnClickListener { openExternalUrl(entry.sourceUrl) }
+                        }
+                        llEntries.addView(row)
+                    }
+                }
+            }.onFailure { err ->
+                tvStats.text = "Could not load price history: ${err.message}"
+            }
+        }
+    }
+
     private fun showAlertDetailsDialog(alert: PriceAlertItem) {
         val dialogView = LayoutInflater.from(this).inflate(R.layout.dialog_alert_details, null)
         dialogView.findViewById<TextView>(R.id.tvDetailsTitle).text = "Alert #${alert.id} Details"
         dialogView.findViewById<TextView>(R.id.tvDetailsProduct).text = "Product: ${alert.product}"
+        dialogView.findViewById<TextView>(R.id.tvDetailsVariant).text =
+            "Variant: ${alert.exactVariant?.takeIf { it.isNotBlank() } ?: "Standard"}"
         dialogView.findViewById<TextView>(R.id.tvDetailsStore).text = "Store: ${alert.store}"
-        dialogView.findViewById<TextView>(R.id.tvDetailsTargetPrice).text = "Target Price: ${AlertsAdapter.formatCurrency(alert.targetPrice)}"
-        dialogView.findViewById<TextView>(R.id.tvDetailsCurrentPrice).text = if (alert.currentPrice != null && alert.currentPrice > 0.0) {
-            "Current Price: ${AlertsAdapter.formatCurrency(alert.currentPrice)}"
-        } else {
-            "Current Price: Pending check"
+        dialogView.findViewById<TextView>(R.id.tvDetailsTargetPrice).text =
+            "Target Price: ${AlertsAdapter.formatCurrency(alert.targetPrice)}"
+        dialogView.findViewById<TextView>(R.id.tvDetailsInitialPrice).text =
+            "Initial Verified Price: ${alert.initialVerifiedPrice?.let { AlertsAdapter.formatCurrency(it) } ?: "Pending first verified check"}"
+        dialogView.findViewById<TextView>(R.id.tvDetailsCurrentPrice).text =
+            if (alert.currentPrice != null && alert.currentPrice > 0.0) {
+                "Current Verified Price: ${AlertsAdapter.formatCurrency(alert.currentPrice)}"
+            } else {
+                "Current Verified Price: Pending check"
+            }
+
+        val initP = alert.initialVerifiedPrice
+        val curP = alert.lastVerifiedPrice ?: alert.currentPrice
+        val changeSummary = when {
+            alert.lastCheckStatus == "unavailable" -> "Latest check unavailable (not marked unchanged)"
+            initP != null && curP != null && initP > 0.0 -> {
+                val diff = curP - initP
+                val pct = (diff / initP) * 100.0
+                when {
+                    diff <= -1.0 -> String.format(Locale("en", "IN"), "Dropped ₹%,.0f (%.1f%%)", kotlin.math.abs(diff), kotlin.math.abs(pct))
+                    diff >= 1.0 -> String.format(Locale("en", "IN"), "Increased ₹%,.0f (+%.1f%%)", diff, pct)
+                    else -> "No change since initial check"
+                }
+            }
+            else -> "Not enough checks yet"
         }
+        dialogView.findViewById<TextView>(R.id.tvDetailsPriceChange).text = "Price Change: $changeSummary"
         dialogView.findViewById<TextView>(R.id.tvDetailsStatus).text = "Status: ${alert.status}"
-        dialogView.findViewById<TextView>(R.id.tvDetailsEmail).text = "Notification Email: ${alert.email ?: "None set"}"
+        dialogView.findViewById<TextView>(R.id.tvDetailsEmail).text = "Reference Email: ${alert.email ?: "None set"}"
         dialogView.findViewById<TextView>(R.id.tvDetailsUrl).text = "Product Link: ${alert.productUrl ?: "None set"}"
-        dialogView.findViewById<TextView>(R.id.tvDetailsLastChecked).text = "Last Checked: ${AlertsAdapter.formatDisplayTimestamp(alert.lastChecked)}"
-        dialogView.findViewById<TextView>(R.id.tvDetailsNextCheck).text = "Next Check: ${AlertsAdapter.formatDisplayTimestamp(alert.nextCheck)}"
-        dialogView.findViewById<TextView>(R.id.tvDetailsCreatedAt).text = "Created: ${AlertsAdapter.formatDisplayTimestamp(alert.createdAt)}"
+        dialogView.findViewById<TextView>(R.id.tvDetailsLastChecked).text =
+            "Last Checked: ${AlertsAdapter.formatDisplayTimestamp(alert.lastChecked)}"
+        dialogView.findViewById<TextView>(R.id.tvDetailsNextCheck).text =
+            "Next Check: ${AlertsAdapter.formatDisplayTimestamp(alert.nextCheck)}"
+        dialogView.findViewById<TextView>(R.id.tvDetailsCreatedAt).text =
+            "Created: ${AlertsAdapter.formatDisplayTimestamp(alert.createdAt)}"
 
         AlertDialog.Builder(this)
             .setView(dialogView)
-            .setPositiveButton("Open Link") { _, _ ->
-                if (!alert.productUrl.isNullOrBlank()) {
-                    try {
-                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(alert.productUrl))
-                        startActivity(intent)
-                    } catch (e: Exception) {
-                        Toast.makeText(this, "Could not open browser: ${e.message}", Toast.LENGTH_SHORT).show()
-                    }
-                } else {
-                    Toast.makeText(this, "No external product link configured for this alert.", Toast.LENGTH_SHORT).show()
-                }
-            }
+            .setPositiveButton("Open Link") { _, _ -> openExternalUrl(alert.productUrl) }
+            .setNeutralButton("Price History") { _, _ -> showPriceHistoryDialog(alert) }
             .setNegativeButton("Close", null)
             .show()
     }
@@ -888,32 +1889,67 @@ class MainActivity : AppCompatActivity() {
         val tvTestStatus = dialogView.findViewById<TextView>(R.id.tv_test_status)
         val btnTest = dialogView.findViewById<Button>(R.id.btn_test_connection)
         val btnSave = dialogView.findViewById<Button>(R.id.btn_save_connect)
+        val btnAboutSettings = dialogView.findViewById<Button>(R.id.btnSettingsAbout)
 
+        val cgFreq = dialogView.findViewById<ChipGroup>(R.id.cgCheckFrequency)
+        val cgRetailers = dialogView.findViewById<ChipGroup>(R.id.cgPreferredRetailers)
+        val btnRefreshAlerts = dialogView.findViewById<MaterialButton>(R.id.btnSettingsRefreshAlerts)
+        val btnClearCache = dialogView.findViewById<MaterialButton>(R.id.btnSettingsClearCache)
+        val tvMarketCurrency = dialogView.findViewById<TextView>(R.id.tvSettingsMarketCurrency)
+
+        tvMarketCurrency.text = "Market: ${repository.preferredMarket} • Currency: ${repository.preferredCurrency} (₹)"
         etUrl.setText(repository.serverUrl)
 
-        btnPresetCloud?.setOnClickListener {
-            etUrl.setText(ShopAssistRepository.DEFAULT_PRODUCTION_URL)
+        when (repository.priceCheckFrequencyHours) {
+            12 -> cgFreq.check(R.id.chipFreq12h)
+            24 -> cgFreq.check(R.id.chipFreq24h)
+            else -> cgFreq.check(R.id.chipFreq6h)
         }
-        btnPresetLan.setOnClickListener {
-            etUrl.setText(ShopAssistRepository.DEFAULT_LAN_URL)
-        }
-        btnPresetEmulator.setOnClickListener {
-            etUrl.setText(ShopAssistRepository.DEFAULT_EMULATOR_URL)
-        }
-        btnPresetLocalhost.setOnClickListener {
-            etUrl.setText(ShopAssistRepository.DEFAULT_LOCALHOST_URL)
-        }
+
+        val savedRetailers = repository.preferredRetailers
+        dialogView.findViewById<Chip>(R.id.chipPrefAmazon).isChecked = savedRetailers.contains("Amazon India")
+        dialogView.findViewById<Chip>(R.id.chipPrefFlipkart).isChecked = savedRetailers.contains("Flipkart")
+        dialogView.findViewById<Chip>(R.id.chipPrefCroma).isChecked = savedRetailers.contains("Croma")
+        dialogView.findViewById<Chip>(R.id.chipPrefReliance).isChecked = savedRetailers.contains("Reliance Digital")
+        dialogView.findViewById<Chip>(R.id.chipPrefVijaySales).isChecked = savedRetailers.contains("Vijay Sales")
+
+        btnPresetCloud.setOnClickListener { etUrl.setText(ShopAssistRepository.DEFAULT_PRODUCTION_URL) }
+        btnPresetLan.setOnClickListener { etUrl.setText(ShopAssistRepository.DEFAULT_LAN_URL) }
+        btnPresetEmulator.setOnClickListener { etUrl.setText(ShopAssistRepository.DEFAULT_EMULATOR_URL) }
+        btnPresetLocalhost.setOnClickListener { etUrl.setText(ShopAssistRepository.DEFAULT_LOCALHOST_URL) }
 
         val dialog = AlertDialog.Builder(this)
             .setView(dialogView)
             .create()
+
+        btnAboutSettings.setOnClickListener {
+            dialog.dismiss()
+            showAboutDialog()
+        }
+
+        btnRefreshAlerts.setOnClickListener {
+            dialog.dismiss()
+            runCheckDuePriceAlerts(force = true, showDialogAlways = true)
+        }
+
+        btnClearCache.setOnClickListener {
+            lifecycleScope.launch {
+                val res = repository.clearCaches()
+                renderRecentResearch()
+                res.onSuccess { msg ->
+                    Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
+                }.onFailure { err ->
+                    Toast.makeText(this@MainActivity, "Local cache cleared (${err.message})", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
 
         btnTest.setOnClickListener {
             val testUrl = etUrl.text.toString().trim()
             if (!UrlValidator.isValidHttpUrl(testUrl)) {
                 tvTestStatus.visibility = View.VISIBLE
                 tvTestStatus.setTextColor(Color.parseColor("#E53935"))
-                tvTestStatus.text = "Invalid URL format. Example: http://192.168.31.5:5000"
+                tvTestStatus.text = "Invalid URL format. Example: https://shopassist-ai-f6hl.onrender.com"
                 return@setOnClickListener
             }
 
@@ -931,7 +1967,7 @@ class MainActivity : AppCompatActivity() {
                     val researchLabel = if (health.groundingEnabled) {
                         "Grounded Search"
                     } else if (health.researchConfigured) {
-                        "AI Research Mode"
+                        "Verified Search (${health.provider})"
                     } else {
                         "Disabled"
                     }
@@ -939,15 +1975,7 @@ class MainActivity : AppCompatActivity() {
                 } else {
                     val err = healthResult.exceptionOrNull()?.message ?: "Unreachable"
                     tvTestStatus.setTextColor(Color.parseColor("#E53935"))
-                    if (err.contains("10.0.2.2") && !repository.isRunningOnEmulator()) {
-                        tvTestStatus.text = "✗ 10.0.2.2 is only accessible inside an emulator.\nOn a real phone, tap 'PC Wi-Fi (LAN)' or enter your PC's IP."
-                    } else if (err.contains("timed out", ignoreCase = true)) {
-                        tvTestStatus.text = "✗ Connection timed out. Make sure PC and phone are on the same Wi-Fi and port 5000 is open in Windows Firewall."
-                    } else if (err.contains("refused", ignoreCase = true)) {
-                        tvTestStatus.text = "✗ Connection refused. Make sure 'python backend.py' is running on your host computer."
-                    } else {
-                        tvTestStatus.text = "✗ Connection failed: $err"
-                    }
+                    tvTestStatus.text = "✗ Connection failed: $err"
                 }
             }
         }
@@ -959,25 +1987,34 @@ class MainActivity : AppCompatActivity() {
                 return@setOnClickListener
             }
 
+            repository.priceCheckFrequencyHours = when (cgFreq.checkedChipId) {
+                R.id.chipFreq12h -> 12
+                R.id.chipFreq24h -> 24
+                else -> 6
+            }
+
+            val prefsSet = HashSet<String>()
+            if (dialogView.findViewById<Chip>(R.id.chipPrefAmazon).isChecked) prefsSet.add("Amazon India")
+            if (dialogView.findViewById<Chip>(R.id.chipPrefFlipkart).isChecked) prefsSet.add("Flipkart")
+            if (dialogView.findViewById<Chip>(R.id.chipPrefCroma).isChecked) prefsSet.add("Croma")
+            if (dialogView.findViewById<Chip>(R.id.chipPrefReliance).isChecked) prefsSet.add("Reliance Digital")
+            if (dialogView.findViewById<Chip>(R.id.chipPrefVijaySales).isChecked) prefsSet.add("Vijay Sales")
+            repository.preferredRetailers = prefsSet
+
             repository.serverUrl = newUrl
             tvDashboardServerUrl.text = newUrl
             dialog.dismiss()
             startHealthPolling()
             loadPriceAlerts(silent = true)
-            Toast.makeText(this, "Server URL saved: $newUrl", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Settings saved.", Toast.LENGTH_SHORT).show()
         }
 
         dialog.show()
     }
 
     private fun setupErrorHandling() {
-        btnErrorRetry.setOnClickListener {
-            startHealthPolling()
-        }
-
-        btnErrorSettings.setOnClickListener {
-            showServerConfigDialog()
-        }
+        btnErrorRetry.setOnClickListener { startHealthPolling() }
+        btnErrorSettings.setOnClickListener { showServerConfigDialog() }
     }
 
     private fun startHealthPolling() {
@@ -987,9 +2024,8 @@ class MainActivity : AppCompatActivity() {
                 try {
                     checkHealth()
                 } catch (_: Exception) {
-                    // Prevent any unhandled network exception from disrupting coroutine
                 }
-                delay(30000) // Poll health every 30 seconds
+                delay(30000)
             }
         }
     }
@@ -1045,6 +2081,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        activeUpdatesDialog?.dismiss()
         super.onDestroy()
         healthCheckJob?.cancel()
     }

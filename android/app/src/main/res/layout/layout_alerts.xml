@@ -22,44 +22,82 @@
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:orientation="horizontal"
-            android:padding="16dp"
-            android:gravity="center_vertical">
+            android:orientation="vertical"
+            android:padding="16dp">
 
             <LinearLayout
-                android:layout_width="0dp"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:orientation="vertical">
+                android:orientation="horizontal"
+                android:gravity="center_vertical">
 
-                <TextView
-                    android:id="@+id/tvAlertsHeaderTitle"
-                    android:layout_width="wrap_content"
+                <LinearLayout
+                    android:layout_width="0dp"
                     android:layout_height="wrap_content"
-                    android:text="Active Alerts (0/7)"
-                    android:textColor="@color/ink_text"
-                    android:textSize="16sp"
-                    android:textStyle="bold" />
+                    android:layout_weight="1"
+                    android:orientation="vertical">
 
-                <TextView
+                    <TextView
+                        android:id="@+id/tvAlertsHeaderTitle"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Active Alerts (0/7)"
+                        android:textColor="@color/ink_text"
+                        android:textSize="16sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/tvAlertsHeaderSubtitle"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="2dp"
+                        android:text="In-app tracking • Checked on reopen &amp; on demand"
+                        android:textColor="@color/muted_text"
+                        android:textSize="12sp" />
+                </LinearLayout>
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnCreateAlert"
+                    style="@style/Widget.Material3.Button"
                     android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="2dp"
-                    android:text="Manual on-demand checks available (Render Free)"
-                    android:textColor="@color/muted_text"
-                    android:textSize="12sp" />
+                    android:layout_height="42dp"
+                    android:text="New Alert"
+                    android:textSize="12.5sp"
+                    app:icon="@drawable/ic_add"
+                    app:iconSize="16dp"
+                    app:backgroundTint="@color/primary_blue" />
             </LinearLayout>
 
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/btnCreateAlert"
-                style="@style/Widget.Material3.Button"
-                android:layout_width="wrap_content"
-                android:layout_height="40dp"
-                android:text="New Alert"
-                android:textSize="13sp"
-                app:icon="@drawable/ic_add"
-                app:iconSize="16dp"
-                app:backgroundTint="@color/primary_blue" />
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:orientation="horizontal">
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnCheckAllAlerts"
+                    style="@style/Widget.Material3.Button.TonalButton"
+                    android:layout_width="0dp"
+                    android:layout_height="40dp"
+                    android:layout_weight="1"
+                    android:layout_marginEnd="6dp"
+                    android:text="Check All Due"
+                    android:textSize="12sp"
+                    app:icon="@drawable/ic_refresh"
+                    app:iconSize="14dp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnViewPriceUpdates"
+                    style="@style/Widget.Material3.Button.OutlinedButton"
+                    android:layout_width="0dp"
+                    android:layout_height="40dp"
+                    android:layout_weight="1"
+                    android:layout_marginStart="6dp"
+                    android:text="Price Summary"
+                    android:textSize="12sp"
+                    android:textColor="@color/primary_blue"
+                    app:strokeColor="@color/primary_blue" />
+            </LinearLayout>
         </LinearLayout>
     </com.google.android.material.card.MaterialCardView>
 
@@ -106,7 +144,7 @@
                     android:layout_height="wrap_content"
                     android:layout_marginTop="6dp"
                     android:gravity="center"
-                    android:text="Set a target price on any product link and we'll alert you the moment it drops."
+                    android:text="Set a target price on any product or tap New Alert to monitor verified retailer prices and history."
                     android:textColor="@color/muted_text"
                     android:textSize="13sp"
                     android:lineSpacingExtra="2dp" />
@@ -160,7 +198,7 @@
                         android:id="@+id/btnAlertsRetry"
                         style="@style/Widget.Material3.Button"
                         android:layout_width="wrap_content"
-                        android:layout_height="40dp"
+                        android:layout_height="42dp"
                         android:text="Retry"
                         android:textSize="13sp"
                         app:backgroundTint="@color/primary_blue" />
@@ -169,7 +207,7 @@
                         android:id="@+id/btnAlertsConfigure"
                         style="@style/Widget.Material3.Button.TonalButton"
                         android:layout_width="wrap_content"
-                        android:layout_height="40dp"
+                        android:layout_height="42dp"
                         android:layout_marginStart="10dp"
                         android:text="Settings"
                         android:textSize="13sp" />

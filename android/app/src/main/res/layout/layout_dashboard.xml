@@ -29,7 +29,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="horizontal"
-                android:padding="20dp"
+                android:padding="18dp"
                 android:gravity="center_vertical">
 
                 <LinearLayout
@@ -50,7 +50,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="4dp"
-                        android:text="Your native AI shopping companion for recommendations, price comparisons, and automated deal alerts."
+                        android:text="Compare verified retailer prices, research products, and track price drops in-app."
                         android:textColor="@color/ink_text"
                         android:textSize="13sp"
                         android:lineSpacingExtra="2dp" />
@@ -64,6 +64,180 @@
                     android:contentDescription="ShopAssist Logo" />
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
+
+        <!-- Quick Product Search Bar -->
+        <com.google.android.material.card.MaterialCardView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            app:cardCornerRadius="12dp"
+            app:cardElevation="1dp"
+            app:strokeWidth="1dp"
+            app:strokeColor="@color/card_border"
+            app:cardBackgroundColor="@color/surface_white">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:padding="6dp"
+                android:gravity="center_vertical">
+
+                <ImageView
+                    android:layout_width="22dp"
+                    android:layout_height="22dp"
+                    android:layout_marginStart="8dp"
+                    android:src="@drawable/ic_search"
+                    android:contentDescription="Quick Search" />
+
+                <EditText
+                    android:id="@+id/etDashboardSearch"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:layout_marginStart="8dp"
+                    android:background="@null"
+                    android:hint="Quick search product (e.g. iPhone 15)…"
+                    android:textColor="@color/ink_text"
+                    android:textColorHint="@color/muted_text"
+                    android:textSize="13.5sp"
+                    android:imeOptions="actionSearch"
+                    android:inputType="text" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnDashboardSearch"
+                    style="@style/Widget.Material3.Button"
+                    android:layout_width="wrap_content"
+                    android:layout_height="38dp"
+                    android:text="Find"
+                    android:textSize="12.5sp"
+                    app:backgroundTint="@color/primary_blue" />
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+
+        <!-- Category Quick Chips -->
+        <HorizontalScrollView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:scrollbars="none"
+            android:layout_marginTop="8dp">
+
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal">
+
+                <com.google.android.material.chip.Chip
+                    android:id="@+id/chipCatSmartphones"
+                    style="@style/Widget.Material3.Chip.Assist"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="6dp"
+                    android:text="Smartphones" />
+
+                <com.google.android.material.chip.Chip
+                    android:id="@+id/chipCatHeadphones"
+                    style="@style/Widget.Material3.Chip.Assist"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="6dp"
+                    android:text="Headphones" />
+
+                <com.google.android.material.chip.Chip
+                    android:id="@+id/chipCatLaptops"
+                    style="@style/Widget.Material3.Chip.Assist"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="6dp"
+                    android:text="Laptops" />
+
+                <com.google.android.material.chip.Chip
+                    android:id="@+id/chipCatAudio"
+                    style="@style/Widget.Material3.Chip.Assist"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="Audio &amp; Accessories" />
+            </LinearLayout>
+        </HorizontalScrollView>
+
+        <!-- Saved Alerts & Price Update Summary -->
+        <com.google.android.material.card.MaterialCardView
+            android:id="@+id/cardDashboardAlertsSummary"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            app:cardCornerRadius="14dp"
+            app:cardElevation="1dp"
+            app:strokeWidth="1dp"
+            app:strokeColor="@color/card_border"
+            app:cardBackgroundColor="@color/surface_white">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:padding="14dp"
+                android:gravity="center_vertical">
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:id="@+id/tvDashboardAlertsCount"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Saved Price Alerts (0/7)"
+                        android:textColor="@color/ink_text"
+                        android:textSize="14sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/tvDashboardLatestPriceChange"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="2dp"
+                        android:text="No active price alerts yet. Track any product to monitor drops."
+                        android:textColor="@color/muted_text"
+                        android:textSize="12sp" />
+                </LinearLayout>
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnDashboardViewAlerts"
+                    style="@style/Widget.Material3.Button.TonalButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="38dp"
+                    android:text="Alerts"
+                    android:textSize="12sp" />
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+
+        <!-- Recently Researched Products (Real User History Only) -->
+        <LinearLayout
+            android:id="@+id/llDashboardRecentSection"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:orientation="vertical"
+            android:visibility="gone">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="8dp"
+                android:text="Recently Researched Products"
+                android:textColor="@color/ink_text"
+                android:textSize="15sp"
+                android:textStyle="bold" />
+
+            <LinearLayout
+                android:id="@+id/llDashboardRecentContainer"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical" />
+        </LinearLayout>
 
         <!-- Live Server Status Card -->
         <com.google.android.material.card.MaterialCardView
@@ -121,8 +295,8 @@
                     android:id="@+id/btnDashboardConfigure"
                     style="@style/Widget.Material3.Button.TonalButton"
                     android:layout_width="wrap_content"
-                    android:layout_height="36dp"
-                    android:text="Config"
+                    android:layout_height="38dp"
+                    android:text="Settings"
                     android:textSize="12sp"
                     app:icon="@drawable/ic_settings"
                     app:iconSize="14dp" />
@@ -133,11 +307,11 @@
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginTop="20dp"
+            android:layout_marginTop="18dp"
             android:layout_marginBottom="10dp"
             android:text="Core Services"
             android:textColor="@color/ink_text"
-            android:textSize="16sp"
+            android:textSize="15.5sp"
             android:textStyle="bold" />
 
         <!-- Card: AI Assistant -->
@@ -246,7 +420,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="2dp"
-                        android:text="Discover products, compare specs, and get Gemini AI shopping research with clear verification status."
+                        android:text="Compare exact-variant retailer offers, sort by price, and view verified sources."
                         android:textColor="@color/muted_text"
                         android:textSize="12sp"
                         android:lineSpacingExtra="1dp" />
@@ -294,7 +468,7 @@
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="Automated Price-Drop Alerts"
+                        android:text="In-App Price Tracking &amp; History"
                         android:textColor="@color/ink_text"
                         android:textSize="15sp"
                         android:textStyle="bold" />
@@ -303,7 +477,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="2dp"
-                        android:text="Track up to 7 items. The backend automatically checks prices every 24 hours."
+                        android:text="Track up to 7 items with price history, app-reopen checks, and in-app price update summaries."
                         android:textColor="@color/muted_text"
                         android:textSize="12sp"
                         android:lineSpacingExtra="1dp" />

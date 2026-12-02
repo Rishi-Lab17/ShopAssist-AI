@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="20dp">
+
+        <TextView
+            android:id="@+id/tvHistoryTitle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Verified Price History"
+            android:textColor="@color/ink_text"
+            android:textSize="18sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/tvHistoryProduct"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:textColor="@color/primary_blue"
+            android:textSize="14sp"
+            android:textStyle="bold"
+            android:text="Product" />
+
+        <TextView
+            android:id="@+id/tvHistoryStats"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:background="@drawable/bg_price_box"
+            android:padding="12dp"
+            android:textColor="@color/ink_text"
+            android:textSize="12.5sp"
+            android:lineSpacingExtra="3dp"
+            android:text="Loading verified observations..." />
+
+        <TextView
+            android:id="@+id/tvHistoryInsufficient"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:background="@drawable/bg_badge_amber"
+            android:padding="10dp"
+            android:textColor="#B45309"
+            android:textSize="12sp"
+            android:visibility="gone"
+            android:text="Not enough historical checks recorded yet. Tap 'Check Now' over time to build a real price timeline." />
+
+        <LinearLayout
+            android:id="@+id/llHistoryEntriesContainer"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:orientation="vertical" />
+    </LinearLayout>
+</ScrollView>

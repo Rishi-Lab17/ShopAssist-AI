@@ -3,6 +3,7 @@ package com.shopassist.mobile.ui.compare
 import com.shopassist.mobile.UrlValidator
 import com.shopassist.mobile.data.models.ProductResearchResponse
 import com.shopassist.mobile.data.models.ProductSearchResult
+import com.shopassist.mobile.data.models.RetailerOffer
 import java.util.Locale
 
 enum class VerificationStyle {
@@ -24,15 +25,19 @@ data class ProductCardUiState(
     val verificationBadgeText: String,
     val verificationStyle: VerificationStyle,
     val brandModelSubtitle: String?,
+    val variantBadgeText: String?,
     val title: String,
     val priceText: String,
     val priceSubtext: String,
     val priceStyle: PriceStyle,
+    val variantComparisonNote: String?,
     val ratingText: String,
     val hasRealRating: Boolean,
     val descriptionText: String?,
     val specsLines: List<String>,
     val specsFormattedText: String?,
+    val verifiedOffers: List<RetailerOffer>,
+    val partialOffers: List<RetailerOffer>,
     val showImage: Boolean,
     val showVisitRetailer: Boolean,
     val hasDirectUrl: Boolean
@@ -40,11 +45,19 @@ data class ProductCardUiState(
 
 object CompareStatusFormatter {
 
-    fun formatResultsStatus(query: String, response: ProductResearchResponse): String {
+    fun formatResultsStatus(
+        query: String,
+        response: ProductResearchResponse,
+        displayedCount: Int = response.items.size,
+        selectedStore: String = "All Stores"
+    ): String {
         val cleanQuery = query.trim()
-        val count = response.items.size
-        if (count == 0) {
-            return "No verified results found for \"$cleanQuery\". Try a broader product name."
+        if (displayedCount == 0) {
+            return if (!RetailerFilterEngine.isAllStores(selectedStore)) {
+                "No verified offers from $selectedStore found for \"$cleanQuery\"."
+            } else {
+                "No verified results found for \"$cleanQuery\". Try a broader product name."
+            }
         }
         val staleTag = if (response.priceStale) " • Stale cache (tap Refresh for live check)" else ""
         val excludedTag = if (response.excludedResultsCount > 0) {
@@ -52,14 +65,15 @@ object CompareStatusFormatter {
         } else {
             ""
         }
+        val storeTag = if (!RetailerFilterEngine.isAllStores(selectedStore)) " • Store: $selectedStore" else ""
         val base = if (response.groundingUsed) {
-            val noun = if (count == 1) "verified research result" else "verified research results"
-            "Found $count $noun via ${response.provider} for \"$cleanQuery\"."
+            val noun = if (displayedCount == 1) "verified research result" else "verified research results"
+            "Found $displayedCount $noun via ${response.provider} for \"$cleanQuery\"."
         } else {
-            val noun = if (count == 1) "unverified result" else "unverified results"
-            "Found $count $noun for \"$cleanQuery\" (no web sources retrieved)."
+            val noun = if (displayedCount == 1) "unverified result" else "unverified results"
+            "Found $displayedCount $noun for \"$cleanQuery\" (no web sources retrieved)."
         }
-        return "$base$excludedTag$staleTag"
+        return "$base$storeTag$excludedTag$staleTag"
     }
 }
 
@@ -111,6 +125,16 @@ object ProductCardUiMapper {
         val brandModelList = listOfNotNull(brandPart, modelPart, categoryPart)
         val brandModelSubtitle = if (brandModelList.isNotEmpty()) {
             brandModelList.joinToString(" • ")
+        } else {
+            null
+        }
+
+        val variantParts = listOfNotNull(
+            product.variant?.trim()?.takeIf { it.isNotBlank() && !it.equals("Standard", ignoreCase = true) },
+            product.condition?.trim()?.takeIf { it.isNotBlank() && !it.equals("new", ignoreCase = true) }
+        )
+        val variantBadgeText = if (variantParts.isNotEmpty()) {
+            "Variant: ${variantParts.joinToString(" • ")}"
         } else {
             null
         }
@@ -209,6 +233,10 @@ object ProductCardUiMapper {
                 null
             }
 
+        val (verifiedOffers, partialOffers) = RetailerFilterEngine.splitVerifiedAndPartialOffers(
+            product.retailerOffers
+        )
+
         val showImage = isSafeHttpUrl(product.thumbnail)
 
         return ProductCardUiState(
@@ -216,15 +244,19 @@ object ProductCardUiMapper {
             verificationBadgeText = verificationBadgeText,
             verificationStyle = verificationStyle,
             brandModelSubtitle = brandModelSubtitle,
+            variantBadgeText = variantBadgeText,
             title = title,
             priceText = priceText,
             priceSubtext = priceSubtext,
             priceStyle = priceStyle,
+            variantComparisonNote = product.variantComparisonNote?.trim()?.takeIf { it.isNotBlank() },
             ratingText = ratingText,
             hasRealRating = hasRealRating,
             descriptionText = descriptionText,
             specsLines = cleanSpecs,
             specsFormattedText = specsFormattedText,
+            verifiedOffers = verifiedOffers,
+            partialOffers = partialOffers,
             showImage = showImage,
             showVisitRetailer = hasDirectUrl,
             hasDirectUrl = hasDirectUrl
@@ -244,11 +276,17 @@ object ProductDetailsFormatter {
             if (!product.brand.isNullOrBlank() || !product.model.isNullOrBlank()) {
                 append("Brand & Model: ${listOfNotNull(product.brand, product.model).joinToString(" • ")}\n")
             }
+            if (!product.variant.isNullOrBlank() && !product.variant.equals("Standard", ignoreCase = true)) {
+                append("Exact Variant: ${product.variant}\n")
+            }
             if (!product.category.isNullOrBlank()) {
                 append("Category: ${product.category}\n")
             }
             append("Overall Verification: ${ui.verificationBadgeText}\n")
             append("Price: ${ui.priceText} (${ui.priceSubtext})\n")
+            if (!ui.variantComparisonNote.isNullOrBlank()) {
+                append("Variant Note: ${ui.variantComparisonNote}\n")
+            }
 
             if (product.priceStatus == "ai_estimate") {
                 if (!product.estimateBasis.isNullOrBlank()) {
