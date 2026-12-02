@@ -11,11 +11,13 @@ services:
         value: 3.11.9
       - key: GEMINI_MODEL
         value: gemini-3.5-flash-lite
+      - key: GEMINI_FALLBACK_MODEL
+        value: gemini-3.5-flash
+      - key: GEMINI_GROUNDING_ENABLED
+        value: "false"
       - key: PRICE_CHECK_INTERVAL_HOURS
         value: "24"
       - key: DISABLE_PRICE_MONITOR
         value: "true"
       - key: GEMINI_API_KEY
-        sync: false
-      - key: SEARCHAPI_API_KEY
         sync: false

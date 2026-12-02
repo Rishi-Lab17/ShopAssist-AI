@@ -34,34 +34,48 @@ object CompareErrorClassifier {
                 error.providerConfigured == false ||
                 (error.statusCode == 503 && (
                     msg.contains("not configured", ignoreCase = true) ||
-                        msg.contains("SEARCHAPI_API_KEY", ignoreCase = true) ||
-                        msg.contains("SERPAPI_API_KEY", ignoreCase = true)
+                        msg.contains("GEMINI_API_KEY", ignoreCase = true) ||
+                        msg.contains("SEARCHAPI_API_KEY", ignoreCase = true)
                     ))
         } else {
             msg.contains("not configured", ignoreCase = true) ||
-                msg.contains("SEARCHAPI_API_KEY", ignoreCase = true) ||
-                msg.contains("SERPAPI_API_KEY", ignoreCase = true)
+                msg.contains("GEMINI_API_KEY", ignoreCase = true)
         }
 
         if (isMissingKey) {
             return CompareErrorUi(
-                title = "Search Provider Key Required",
-                message = "Live Google Shopping price comparison requires a SearchApi key configured on the backend.\n\nAdd SEARCHAPI_API_KEY to your backend environment variables to enable live search across stores.",
-                statusText = "Notice: SearchApi key not configured on backend."
+                title = "Gemini API Key Required",
+                message = "AI product research requires GEMINI_API_KEY configured on the backend.\n\nAdd GEMINI_API_KEY to your backend environment variables to enable research.",
+                statusText = "Notice: Gemini API key not configured on backend."
             )
         }
 
-        val isQuotaExceeded = (error is ApiHttpException && (
-            error.statusCode == 429 || error.errorCode == "quota_exceeded"
+        val isGroundingUnavailable = error is ApiHttpException && (
+            error.errorCode == "grounding_unavailable" ||
+                error.errorCode == "grounding_quota_exceeded"
+            )
+
+        if (isGroundingUnavailable) {
+            return CompareErrorUi(
+                title = "Live Web Grounding Unavailable",
+                message = msg,
+                statusText = "Grounding unavailable: $msg"
+            )
+        }
+
+        val isQuotaOrRateLimit = (error is ApiHttpException && (
+            error.statusCode == 429 ||
+                error.errorCode == "quota_exceeded" ||
+                error.errorCode == "rate_limited"
             )) ||
             msg.contains("quota", ignoreCase = true) ||
             msg.contains("rate limit", ignoreCase = true)
 
-        if (isQuotaExceeded) {
+        if (isQuotaOrRateLimit) {
             return CompareErrorUi(
-                title = "Search Quota Reached",
-                message = "The SearchApi provider is configured on the backend, but its search quota or rate limit has been reached.\n\nPlease try again later or update the backend SearchApi plan/key.",
-                statusText = "Search quota reached: $msg"
+                title = "AI Usage Quota Reached",
+                message = "The backend Gemini API is configured, but its quota or rate limit was reached.\n\nPlease try again shortly or review your Gemini API plan limits.",
+                statusText = "Usage quota reached: $msg"
             )
         }
 
@@ -70,15 +84,16 @@ object CompareErrorClassifier {
                 error.statusCode in setOf(401, 403) ||
                 (error.statusCode == 502 && (
                     msg.contains("unauthorized", ignoreCase = true) ||
-                        msg.contains("invalid or unauthorized", ignoreCase = true)
+                        msg.contains("authorize", ignoreCase = true) ||
+                        msg.contains("API key not valid", ignoreCase = true)
                     ))
             )
 
         if (isInvalidKey) {
             return CompareErrorUi(
-                title = "Search Provider Key Invalid",
-                message = "The SearchApi key configured on the backend was rejected (unauthorized).\n\nPlease verify SEARCHAPI_API_KEY in the backend settings.",
-                statusText = "Notice: Backend SearchApi key unauthorized."
+                title = "Gemini API Key Invalid",
+                message = "The GEMINI_API_KEY configured on the backend was rejected.\n\nPlease verify GEMINI_API_KEY in the backend environment settings.",
+                statusText = "Notice: Backend Gemini API key rejected."
             )
         }
 
@@ -90,9 +105,9 @@ object CompareErrorClassifier {
 
         if (isTimeout) {
             return CompareErrorUi(
-                title = "Search Request Timed Out",
-                message = "The server took too long to respond (Render free tier may be waking up, or the search provider timed out).\n\nTap Retry in a few seconds.",
-                statusText = "Search timed out. Please retry."
+                title = "Research Request Timed Out",
+                message = "The server took too long to respond (Render free tier may be waking up).\n\nTap Retry in a few seconds.",
+                statusText = "Request timed out. Please retry."
             )
         }
 
@@ -106,16 +121,16 @@ object CompareErrorClassifier {
 
         if (error is ApiHttpException) {
             return CompareErrorUi(
-                title = "Price Search Unavailable",
+                title = "Product Research Unavailable",
                 message = "Server error (HTTP ${error.statusCode}) at $serverUrl:\n$msg",
-                statusText = "Search notice: $msg"
+                statusText = "Research notice: $msg"
             )
         }
 
         return CompareErrorUi(
-            title = "Price Search Unavailable",
+            title = "Product Research Unavailable",
             message = "Could not reach server at $serverUrl:\n$msg",
-            statusText = "Search notice: $msg"
+            statusText = "Research notice: $msg"
         )
     }
 }

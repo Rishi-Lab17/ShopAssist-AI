@@ -7,6 +7,7 @@ import com.shopassist.mobile.BuildConfig
 import com.shopassist.mobile.data.api.ShopAssistApiClient
 import com.shopassist.mobile.data.models.ChatMessage
 import com.shopassist.mobile.data.models.PriceAlertItem
+import com.shopassist.mobile.data.models.ProductResearchResponse
 import com.shopassist.mobile.data.models.ProductSearchResult
 import com.shopassist.mobile.data.models.ServerHealth
 
@@ -57,6 +58,10 @@ class ShopAssistRepository(context: Context) {
 
     suspend fun searchProducts(query: String, store: String? = null): Result<List<ProductSearchResult>> {
         return ShopAssistApiClient.searchProducts(serverUrl, query, store)
+    }
+
+    suspend fun researchProducts(query: String, store: String? = null): Result<ProductResearchResponse> {
+        return ShopAssistApiClient.researchProducts(serverUrl, query, store)
     }
 
     suspend fun getPriceAlerts(email: String? = null): Result<List<PriceAlertItem>> {

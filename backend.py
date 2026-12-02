@@ -1,5 +1,6 @@
-"""Flask backend for the ShopAssist AI customer support chatbot."""
+"""Flask backend for the ShopAssist AI customer support & product research assistant."""
 
+import json
 import os
 import re
 import sqlite3
@@ -15,16 +16,17 @@ from flask import Flask, jsonify, render_template, request
 from google import genai
 from google.genai import errors, types
 from werkzeug.middleware.proxy_fix import ProxyFix
-import requests
 
 
 BASE_DIR = Path(__file__).resolve().parent
 load_dotenv(BASE_DIR / ".env")
 
-MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
-FALLBACK_MODEL = os.getenv("GEMINI_FALLBACK_MODEL", "gemini-3.5-flash")
-API_KEY = os.getenv("GEMINI_API_KEY")
-SEARCHAPI_API_KEY = (os.getenv("SEARCHAPI_API_KEY") or os.getenv("SERPAPI_API_KEY") or "").strip() or None
+MODEL = (os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite") or "gemini-3.5-flash-lite").strip()
+FALLBACK_MODEL = (os.getenv("GEMINI_FALLBACK_MODEL", "gemini-3.5-flash") or "gemini-3.5-flash").strip()
+API_KEY = (os.getenv("GEMINI_API_KEY") or "").strip() or None
+# Google Search grounding requires a Gemini API plan with grounding quota enabled (disabled by default on free tier)
+GEMINI_GROUNDING_ENABLED = os.getenv("GEMINI_GROUNDING_ENABLED", "false").strip().lower() in ("true", "1", "yes")
+GROUNDING_SUPPORTED_ON_FREE_TIER = False
 
 
 def resolve_database_path() -> Path:
@@ -68,60 +70,39 @@ migrate_seed_database(DATABASE_PATH)
 
 MAX_PRICE_ALERTS = 7
 
-# In-memory search cache for free plan optimization (1 hour TTL)
+# In-memory research cache to conserve Gemini free-tier quota (1 hour TTL)
 SEARCH_CACHE = {}
-SEARCH_CACHE_TTL_SECONDS = int(os.getenv("SEARCH_CACHE_TTL_SECONDS", "3600"))
+SEARCH_CACHE_TTL_SECONDS = int(os.getenv("RESEARCH_CACHE_TTL_SECONDS", os.getenv("SEARCH_CACHE_TTL_SECONDS", "3600")))
 _cache_lock = threading.Lock()
 
 
-def get_cached_search(query: str, store: str):
+def get_cached_search(query: str, store: str, use_grounding: bool = False):
     q_norm = query.strip().lower()
     s_norm = (store or "Any store").strip().lower()
+    g_key = bool(use_grounding)
     with _cache_lock:
-        # Direct match check
-        entry = SEARCH_CACHE.get((q_norm, s_norm))
+        entry = SEARCH_CACHE.get((q_norm, s_norm, g_key))
         if entry:
             ts, data = entry
             if time.time() - ts < SEARCH_CACHE_TTL_SECONDS:
                 cached_copy = dict(data)
                 cached_copy["cached"] = True
                 return cached_copy
-            SEARCH_CACHE.pop((q_norm, s_norm), None)
-
-        # Check if broad 'any store' cache exists and filter it
-        broad_entry = SEARCH_CACHE.get((q_norm, "any store"))
-        if broad_entry and s_norm != "any store":
-            ts, broad_data = broad_entry
-            if time.time() - ts < SEARCH_CACHE_TTL_SECONDS:
-                all_results = broad_data.get("results", [])
-                store_terms = STORE_MATCHES.get(store, ())
-                filtered = [
-                    r for r in all_results
-                    if not store_terms or any(term in str(r.get("store") or "").lower() for term in store_terms)
-                ]
-                return {
-                    "status": "success",
-                    "query": query,
-                    "store": store,
-                    "provider": "searchapi",
-                    "results": filtered,
-                    "products": filtered,
-                    "items": filtered,
-                    "total": len(filtered),
-                    "count": len(filtered),
-                    "cached": True
-                }
+            SEARCH_CACHE.pop((q_norm, s_norm, g_key), None)
     return None
 
 
-def set_cached_search(query: str, store: str, data: dict):
+def set_cached_search(query: str, store: str, data: dict, use_grounding: bool = False):
     q_norm = query.strip().lower()
     s_norm = (store or "Any store").strip().lower()
+    g_key = bool(use_grounding)
     with _cache_lock:
         if len(SEARCH_CACHE) > 200:
             oldest_key = min(SEARCH_CACHE.keys(), key=lambda k: SEARCH_CACHE[k][0])
             SEARCH_CACHE.pop(oldest_key, None)
-        SEARCH_CACHE[(q_norm, s_norm)] = (time.time(), data)
+        SEARCH_CACHE[(q_norm, s_norm, g_key)] = (time.time(), data)
+
+
 try:
     PRICE_CHECK_INTERVAL_HOURS = max(
         1, min(168, int(os.getenv("PRICE_CHECK_INTERVAL_HOURS", "24")))
@@ -143,22 +124,54 @@ client = (
     else None
 )
 
-SYSTEM_PROMPT = """You are ShopAssist AI, an expert e-commerce shopping consultant and price assistant for online shoppers.
+SYSTEM_PROMPT = """You are ShopAssist AI, an expert e-commerce shopping consultant powered by Google Gemini.
 
-Your goal is to provide warm, direct, expert shopping guidance, product recommendations, detailed spec comparisons, and price advice.
+Your goal is to provide warm, direct, expert shopping guidance, product discovery, detailed specifications, brand/model identification, and side-by-side comparisons.
 
-When [LIVE GOOGLE SHOPPING MARKET DATA] is provided in the conversation, incorporate these real products, live prices, and retailer stores (such as Amazon India, Flipkart, Croma, Vijay Sales, Tata CLiQ, Myntra, JioMart, etc.) directly into your recommendations. Always be accurate to the provided live data.
+CRITICAL TRUTHFULNESS RULES:
+1. When Google Search grounding sources are active and provided in the response context, rely on retrieved sources for current pricing and cite facts accurately.
+2. When live web search grounding is NOT active (free-tier AI mode), NEVER claim you checked live retailer prices, current stock availability, live customer ratings/reviews, or purchase links.
+3. If you mention approximate launch prices or typical budget segments from model knowledge, explicitly label them as approximate launch/reference estimates (e.g., "Approx. launch/typical segment ~₹22,000–₹25,000 — check live retailers for current offers").
+4. Never fabricate URLs, store prices, ratings, or order details.
 
-If live shopping data is not provided or unavailable for a query, provide your best expert analysis (features, specs, pros/cons, typical budget segments) and clearly let the shopper know that live listings can be checked anytime in the Compare tab.
-
-For product comparison questions (e.g. iPhone 15 vs Samsung Galaxy S24), provide a detailed breakdown covering:
+For product comparison questions (e.g. iPhone 15 vs Samsung Galaxy S24), provide a structured breakdown covering:
 1. Design & Display
 2. Camera Performance
 3. Processor & Battery Life
 4. Software & Ecosystem
 5. Clear verdict based on user priorities.
 
-Never invent false live prices or claim you verified a customer's private account or order. Format responses with clean Markdown bullet points and bold headers for mobile readability."""
+Format responses with clean Markdown bullet points and bold headers for mobile readability."""
+
+RESEARCH_SYSTEM_PROMPT = """You are ShopAssist AI's structured product research engine.
+Given a user query (product discovery, single-product research, recommendations, or product comparison) and an optional store preference, return ONLY a valid JSON object matching this exact schema:
+{
+  "query_type": "product_research" | "product_discovery" | "product_comparison" | "product_recommendation",
+  "comparison_summary": "Concise overall verdict, recommendation guidance, or comparison summary.",
+  "items": [
+    {
+      "brand": "Brand name (e.g. Samsung, Apple)",
+      "model": "Model name (e.g. Galaxy S24, iPhone 15)",
+      "title": "Full clear product title (e.g. Samsung Galaxy S24 5G)",
+      "category": "Product category (e.g. Smartphone, Laptop, Headphones)",
+      "specs": ["4 to 5 concise verified hardware/feature specs"],
+      "pros": ["2 to 3 key strengths"],
+      "cons": ["2 to 3 notable trade-offs"],
+      "best_for": "Short description of who should buy this",
+      "estimated_price_note": "If ungrounded, ONLY an approximate historical/launch/segment INR estimate prefixed with 'Est.' (e.g. 'Est. launch ~₹74,999 (unverified)') or null if unsure. Do NOT invent live retailer sale prices.",
+      "verified_price_note": "ONLY if live Google Search grounding returned an explicit current price from a retrieved web source, include that price here; otherwise null.",
+      "verified_source_name": "ONLY if grounded from a retrieved web source, the publisher/retailer name; otherwise null.",
+      "verified_source_url": "ONLY if grounded from a retrieved web source, the exact retrieved URL; otherwise null."
+    }
+  ]
+}
+
+STRICT ANTI-FABRICATION RULES:
+- For single-product queries (e.g. 'Samsung Galaxy S24'), return 1 primary item (or key variants if directly relevant).
+- For comparison queries (e.g. 'iPhone 15 vs Samsung Galaxy S24'), return 2+ items (one per compared product) AND a thorough 'comparison_summary'.
+- For discovery/recommendation queries (e.g. 'smartphones under ₹25,000'), return 3 to 5 strong matching models.
+- NEVER invent live retailer prices, live discounts, stock counts, star ratings, review counts, or purchase URLs.
+- If a store preference is given (e.g. Flipkart), mention store-specific buying considerations in 'best_for' or 'comparison_summary' WITHOUT inventing fake store prices or fake store links."""
 
 
 CANONICAL_STORES = [
@@ -372,128 +385,168 @@ def is_suspicious_offer(query: str, title: str, price: float, target_price: floa
     return False
 
 
-def fetch_shopping_price(product, store, target_price=None):
-    """Find the lowest matching Google Shopping offer through SearchApi with strict product & model verification."""
-    if not SEARCHAPI_API_KEY:
-        raise RuntimeError("Price monitoring provider is not configured")
+def extract_grounding_sources(response) -> list[dict]:
+    """Extract verified web source URLs and titles from Gemini GroundingMetadata."""
+    sources = []
+    seen_urls = set()
+    candidates = getattr(response, "candidates", None) or []
+    for candidate in candidates:
+        gm = getattr(candidate, "grounding_metadata", None)
+        if not gm:
+            continue
+        chunks = getattr(gm, "grounding_chunks", None) or []
+        for chunk in chunks:
+            web = getattr(chunk, "web", None)
+            if not web:
+                continue
+            uri = str(getattr(web, "uri", "") or "").strip()
+            title = str(getattr(web, "title", "") or "").strip()
+            if urlparse(uri).scheme in ("http", "https") and uri not in seen_urls:
+                seen_urls.add(uri)
+                sources.append({"title": title or urlparse(uri).netloc, "url": uri})
+    return sources
 
-    # Check cache first to avoid burning SearchApi free credits
-    cached = get_cached_search(product, store)
-    if cached and "results" in cached:
-        store_terms = STORE_MATCHES.get(store, ())
-        offers = []
-        for r in cached.get("results", []):
-            title = str(r.get("title") or "")
-            source = normalize_store_name(str(r.get("store") or r.get("source") or "Online Store"))
-            if store_terms and not any(term in source.lower() for term in store_terms):
-                continue
-            price = r.get("numeric_price") or r.get("extracted_price")
-            if price is None:
-                continue
-            try:
-                price = float(price)
-            except (TypeError, ValueError):
-                continue
-            if price <= 0:
-                continue
-            if is_suspicious_offer(product, title, price, target_price):
-                continue
-            offers.append({
-                "price": price,
-                "source": source,
-                "title": title[:300],
-                "url": str(r.get("product_url") or ""),
-            })
-        if offers:
-            return min(offers, key=lambda offer: offer["price"])
 
-    try:
-        response = requests.get(
-            "https://www.searchapi.io/api/v1/search",
-            params={
-                "engine": "google_shopping",
-                "q": sanitize_search_query(product),
-                "gl": "in",
-                "hl": "en",
-                "api_key": SEARCHAPI_API_KEY,
-            },
-            timeout=25,
+def parse_json_payload(raw_text: str) -> dict:
+    """Safely parse JSON from Gemini response text, stripping markdown fences if present."""
+    cleaned = (raw_text or "").strip()
+    if cleaned.startswith("```"):
+        cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned, flags=re.IGNORECASE)
+        cleaned = re.sub(r"\s*```$", "", cleaned)
+    data = json.loads(cleaned)
+    if not isinstance(data, dict):
+        raise ValueError("Expected JSON object from Gemini product research")
+    return data
+
+
+def classify_gemini_api_error(exc: errors.APIError, grounding_requested: bool = False) -> tuple[int, str, str]:
+    """Map google.genai.errors.APIError to structured (http_status, error_code, message)."""
+    code = getattr(exc, "code", 502) or 502
+    raw_msg = str(getattr(exc, "message", "") or "").lower()
+
+    if code in (401, 403):
+        return (
+            502,
+            "invalid_api_key",
+            "Gemini could not authorize this request. Check that GEMINI_API_KEY is active and valid.",
         )
-    except requests.exceptions.Timeout:
-        raise TimeoutError("Price search timed out connecting to SearchApi")
-    except requests.exceptions.RequestException as exc:
-        raise ConnectionError(f"Network error while connecting to SearchApi: {exc}")
-
-    if response.status_code in (401, 403):
-        raise PermissionError("SearchApi API key is invalid or unauthorized")
-    if response.status_code in (402, 429):
-        raise RuntimeError("SearchApi request rate limit or quota reached.")
-    response.raise_for_status()
-
-    try:
-        payload = response.json()
-    except ValueError:
-        raise RuntimeError("SearchApi returned an invalid JSON response")
-
-    if not isinstance(payload, dict):
-        raise RuntimeError("SearchApi returned an unexpected response format")
-
-    if payload.get("error"):
-        err_text = str(payload.get("error"))
-        lower_err = err_text.lower()
-        if any(kw in lower_err for kw in ("quota", "rate limit", "used all", "credit", "upgrade your plan")):
-            raise RuntimeError("SearchApi request rate limit or quota reached.")
-        if any(kw in lower_err for kw in ("invalid api key", "unauthorized", "unauthenticated")):
-            raise PermissionError("SearchApi API key is invalid or unauthorized")
-        raise RuntimeError(f"SearchApi error: {err_text}")
-
-    shopping_results = (
-        payload.get("shopping_results")
-        or payload.get("categorized_shopping_results")
-        or payload.get("organic_results")
-        or []
+    if code == 429:
+        if grounding_requested:
+            return (
+                429,
+                "grounding_quota_exceeded",
+                "Google Search grounding quota is exhausted or unavailable on this Gemini API tier. Disable forced grounding or upgrade your Gemini API plan.",
+            )
+        if "per day" in raw_msg or "quota" in raw_msg:
+            return (
+                429,
+                "quota_exceeded",
+                "Gemini API quota limit reached. Please wait for quota reset or check your Gemini API plan.",
+            )
+        return (
+            429,
+            "rate_limited",
+            "Gemini API rate limit reached due to too many requests. Please try again shortly.",
+        )
+    if code == 404:
+        return (
+            502,
+            "model_not_found",
+            f"The configured Gemini model '{MODEL}' was not found or is unavailable for this API key.",
+        )
+    if code == 400:
+        if grounding_requested or "grounding" in raw_msg or "google_search" in raw_msg:
+            return (
+                503,
+                "grounding_unavailable",
+                "Google Search grounding is not supported for the selected Gemini model or request configuration.",
+            )
+        return (
+            502,
+            "invalid_request",
+            "Gemini rejected the request configuration.",
+        )
+    if code >= 500:
+        if grounding_requested:
+            return (
+                503,
+                "grounding_unavailable",
+                "Google Search grounding is temporarily unavailable. Please try again shortly.",
+            )
+        return (
+            503,
+            "provider_unavailable",
+            "Gemini AI service is temporarily unavailable. Please try again shortly.",
+        )
+    return (
+        502,
+        "provider_error",
+        f"Gemini request failed (HTTP {code}). Please try again.",
     )
 
-    store_terms = STORE_MATCHES.get(store, ())
-    offers = []
-    for item in shopping_results:
-        title = str(item.get("title") or "")
-        raw_source = str(item.get("seller") or item.get("source") or "Online Store")
-        source = normalize_store_name(raw_source)
-        if store_terms and not any(term in source.lower() for term in store_terms):
-            continue
 
-        price = item.get("extracted_price")
-        if price is None:
-            raw_price = str(item.get("price") or "")
-            match = re.search(r"[\d,]+(?:\.\d+)?", raw_price)
-            if match:
-                price = match.group(0).replace(",", "")
-        elif isinstance(price, str):
-            price = price.replace(",", "")
-        try:
-            price = float(price)
-        except (TypeError, ValueError):
-            continue
-        if price <= 0:
-            continue
+def fetch_shopping_price(product, store, target_price=None):
+    """Attempt grounded live price check ONLY if Google Search grounding is enabled; never invent prices."""
+    if not client:
+        raise RuntimeError("Gemini API key is not configured.")
+    if not GEMINI_GROUNDING_ENABLED:
+        raise PermissionError(
+            "Live store price checking requires Google Search grounding (unavailable on Gemini free tier)."
+        )
 
-        if is_suspicious_offer(product, title, price, target_price):
-            continue
+    prompt = (
+        f"Search for the current INR price of '{sanitize_search_query(product)}' "
+        f"(preferred retailer: {store}). Return ONLY JSON: "
+        '{"price": number_or_null, "source": string_or_null, "title": string_or_null, "url": string_or_null}. '
+        "Only return a price and URL if directly verified in retrieved web search results; otherwise set them to null."
+    )
+    try:
+        response = client.models.generate_content(
+            model=MODEL,
+            contents=prompt,
+            config=types.GenerateContentConfig(
+                tools=[types.Tool(google_search=types.GoogleSearch())],
+                max_output_tokens=512,
+            ),
+        )
+    except errors.APIError as exc:
+        _, err_code, err_msg = classify_gemini_api_error(exc, grounding_requested=True)
+        if err_code in ("invalid_api_key", "grounding_unavailable"):
+            raise PermissionError(err_msg)
+        if err_code in ("grounding_quota_exceeded", "quota_exceeded", "rate_limited"):
+            raise RuntimeError(f"429 {err_msg}")
+        raise RuntimeError(err_msg)
 
-        product_url = str(item.get("product_link") or item.get("offers_link") or item.get("link") or "")
-        if urlparse(product_url).scheme not in ("http", "https"):
-            product_url = ""
-        offers.append({
-            "price": price,
-            "source": source,
-            "title": title[:300],
-            "url": product_url,
-        })
+    sources = extract_grounding_sources(response)
+    if not sources:
+        raise LookupError(f"No verified grounded sources found for '{product}' on {store}.")
 
-    if not offers:
-        raise LookupError(f"No matching listings found for '{product}' on {store}")
-    return min(offers, key=lambda offer: offer["price"])
+    allowed_urls = {s["url"] for s in sources}
+    try:
+        data = parse_json_payload(response.text or "")
+    except Exception:
+        raise LookupError(f"Could not parse verified price data for '{product}'.")
+
+    price = data.get("price")
+    try:
+        price = float(price) if price is not None else None
+    except (TypeError, ValueError):
+        price = None
+    url = str(data.get("url") or "").strip()
+    if url not in allowed_urls:
+        url = sources[0]["url"]
+
+    title = str(data.get("title") or product)[:300]
+    source_name = normalize_store_name(str(data.get("source") or sources[0]["title"]))
+    if not price or price <= 0 or is_suspicious_offer(product, title, price, target_price):
+        raise LookupError(f"No verified matching price found for '{product}' on {store}.")
+
+    return {
+        "price": price,
+        "source": source_name,
+        "title": title,
+        "url": url,
+    }
 
 
 def record_price_check_failure(alert_id, now, next_check, err_msg, is_transient=False):
@@ -653,8 +706,8 @@ def start_price_monitor():
     if not is_price_monitor_enabled():
         app.logger.info("Automatic background price-drop monitor is disabled on Render Free (manual on-demand checks via API remain active).")
         return
-    if not SEARCHAPI_API_KEY:
-        app.logger.info("Automatic price alerts are disabled; SEARCHAPI_API_KEY is not configured")
+    if not client or not GEMINI_GROUNDING_ENABLED:
+        app.logger.info("Automatic background price alerts are disabled; Google Search grounding is not enabled.")
         return
     if os.getenv("WERKZEUG_RUN_MAIN") == "false":
         return
@@ -682,8 +735,13 @@ if is_price_monitor_enabled():
     start_price_monitor()
 
 
-def error_response(message: str, status: int):
-    return jsonify({"reply": message}), status
+def error_response(message: str, status: int, error_code: str = "provider_error"):
+    return jsonify({
+        "status": "error",
+        "error_code": error_code,
+        "message": message,
+        "reply": message,
+    }), status
 
 
 def generate_fallback_reply(contents):
@@ -726,8 +784,10 @@ def get_price_alerts():
             "SELECT * FROM price_alerts ORDER BY created_at DESC"
         ).fetchall()
     return jsonify({
-        "configured": bool(SEARCHAPI_API_KEY),
-        "searchapi_configured": bool(SEARCHAPI_API_KEY),
+        "configured": bool(client and GEMINI_GROUNDING_ENABLED),
+        "gemini_configured": bool(client),
+        "grounding_enabled": GEMINI_GROUNDING_ENABLED,
+        "searchapi_configured": False,
         "interval_hours": PRICE_CHECK_INTERVAL_HOURS,
         "max_alerts": MAX_PRICE_ALERTS,
         "alerts": [serialize_alert(row) for row in rows],
@@ -802,7 +862,7 @@ def create_price_alert():
         except (TypeError, ValueError):
             current_price = None
 
-        initial_error = None if SEARCHAPI_API_KEY else "Background price monitoring requires SEARCHAPI_API_KEY in .env"
+        initial_error = None if (client and GEMINI_GROUNDING_ENABLED) else "Live price checks require Google Search grounding (unavailable on Gemini free tier)."
         try:
             cursor = connection.execute(
                 """INSERT INTO price_alerts
@@ -823,7 +883,7 @@ def create_price_alert():
         row = connection.execute(
             "SELECT * FROM price_alerts WHERE id = ?", (alert_id,)
         ).fetchone()
-    notice = "" if SEARCHAPI_API_KEY else " (Note: Background checks require SEARCHAPI_API_KEY in backend .env)"
+    notice = "" if (client and GEMINI_GROUNDING_ENABLED) else " (Saved locally; live retailer price checking requires Google Search grounding.)"
     return jsonify({
         "status": "success",
         "alert": serialize_alert(row),
@@ -872,228 +932,364 @@ def check_price_alert_now(alert_id):
     }), 200
 
 
-@app.get("/api/search-products")
-def search_products():
-    """Live Google Shopping search across stores via SearchApi."""
-    query = request.args.get("q", "").strip()
-    if not query:
-        return jsonify({"message": "Please enter a product search query."}), 400
-    if len(query) > 160:
-        return jsonify({"message": "Search query too long."}), 400
+def build_research_prompt(query: str, store_filter: str, use_grounding: bool) -> str:
+    store_line = (
+        f"Preferred retailer/store focus: {store_filter}. Note buying/variant considerations for {store_filter} if relevant, without inventing fake prices or URLs."
+        if store_filter and store_filter not in ("Any store", "All Stores")
+        else "Store focus: General Indian & global market."
+    )
+    grounding_line = (
+        "Live Google Search grounding IS enabled: use retrieved web sources for current pricing and include verified_price_note, verified_source_name, and verified_source_url ONLY when directly supported by retrieved sources."
+        if use_grounding
+        else "Live Google Search grounding is NOT active: set verified_price_note, verified_source_name, and verified_source_url to null. You may set estimated_price_note ONLY to a brief launch/typical INR segment estimate prefixed with 'Est.' (e.g. 'Est. launch ~₹74,999 (unverified)') or null."
+    )
+    return (
+        f"User Query: {query}\n"
+        f"{store_line}\n"
+        f"{grounding_line}\n"
+        "Respond strictly with valid JSON matching the requested schema."
+    )
 
-    store_filter = request.args.get("store", "All Stores")
-    if store_filter in ("All Stores", "Any store", "all", ""):
-        store_filter = "Any store"
 
-    if not SEARCHAPI_API_KEY:
-        return jsonify({
+def run_gemini_product_research(
+    query: str,
+    store_filter: str = "Any store",
+    require_grounding: bool | None = None,
+) -> tuple[dict, int]:
+    """Run AI-powered product research via Gemini API with caching, anti-fabrication, and structured errors."""
+    clean_query = (query or "").strip()
+    if not clean_query:
+        return {
+            "status": "error",
+            "error_code": "invalid_request",
+            "message": "Please enter a product search or research query.",
+        }, 400
+    if len(clean_query) > 200:
+        return {
+            "status": "error",
+            "error_code": "query_too_long",
+            "message": "Search query too long (max 200 characters).",
+        }, 400
+
+    if client is None:
+        return {
             "configured": False,
             "status": "error",
             "error_code": "missing_api_key",
-            "message": "SearchApi key not configured on backend. Add SEARCHAPI_API_KEY to your .env file."
-        }), 503
+            "message": "Gemini is not configured on backend. Add GEMINI_API_KEY to your environment.",
+        }, 503
 
-    # Check cache first to preserve free API credits
-    cached_data = get_cached_search(query, store_filter)
-    if cached_data is not None:
-        app.logger.info("Serving search for '%s' (%s) from in-memory cache", query, store_filter)
-        return jsonify(cached_data)
+    use_grounding = GEMINI_GROUNDING_ENABLED if require_grounding is None else bool(require_grounding)
 
-    try:
-        response = requests.get(
-            "https://www.searchapi.io/api/v1/search",
-            params={
-                "engine": "google_shopping",
-                "q": sanitize_search_query(query),
-                "gl": "in",
-                "hl": "en",
-                "api_key": SEARCHAPI_API_KEY,
-            },
-            timeout=25,
-        )
-    except requests.exceptions.Timeout:
-        return jsonify({
-            "configured": True,
-            "status": "error",
-            "error_code": "provider_timeout",
-            "message": "Search request timed out. Please try again."
-        }), 504
-    except Exception as exc:
-        return jsonify({
-            "configured": True,
-            "status": "error",
-            "error_code": "network_error",
-            "message": f"Network error searching products: {exc}"
-        }), 502
+    cached = get_cached_search(clean_query, store_filter, use_grounding=use_grounding)
+    if cached is not None:
+        app.logger.info("Serving Gemini product research for '%s' (%s, grounded=%s) from cache", clean_query, store_filter, use_grounding)
+        return cached, 200
 
-    if response.status_code in (401, 403):
-        return jsonify({
-            "configured": True,
-            "status": "error",
-            "error_code": "invalid_api_key",
-            "message": "Invalid or unauthorized SearchApi key. Please check your SEARCHAPI_API_KEY in .env."
-        }), 502
+    prompt = build_research_prompt(clean_query, store_filter, use_grounding)
+    models_to_try = [MODEL]
+    if not use_grounding and FALLBACK_MODEL and FALLBACK_MODEL != MODEL:
+        models_to_try.append(FALLBACK_MODEL)
 
-    if response.status_code in (402, 429):
-        return jsonify({
-            "configured": True,
-            "status": "error",
-            "error_code": "quota_exceeded",
-            "message": "SearchApi free search quota exhausted or rate limit reached. Please try again later."
-        }), 429
-
-    if response.status_code != 200:
-        provider_err = ""
+    response = None
+    last_error_tuple = None
+    for idx, model_name in enumerate(models_to_try):
         try:
-            err_payload = response.json()
-            if isinstance(err_payload, dict):
-                provider_err = str(err_payload.get("error") or err_payload.get("message") or "").strip()
-        except Exception:
-            provider_err = ""
-        lower_err = provider_err.lower()
-        if any(kw in lower_err for kw in ("quota", "rate limit", "used all", "credit", "upgrade your plan")):
-            return jsonify({
+            if use_grounding:
+                config = types.GenerateContentConfig(
+                    system_instruction=RESEARCH_SYSTEM_PROMPT,
+                    tools=[types.Tool(google_search=types.GoogleSearch())],
+                    temperature=0.2,
+                    max_output_tokens=1536,
+                )
+            else:
+                config = types.GenerateContentConfig(
+                    system_instruction=RESEARCH_SYSTEM_PROMPT,
+                    response_mime_type="application/json",
+                    temperature=0.2,
+                    max_output_tokens=1536,
+                    thinking_config=types.ThinkingConfig(thinking_level="low"),
+                )
+            response = client.models.generate_content(
+                model=model_name,
+                contents=prompt,
+                config=config,
+            )
+            break
+        except errors.APIError as exc:
+            http_status, err_code, err_msg = classify_gemini_api_error(exc, grounding_requested=use_grounding)
+            app.logger.warning(
+                "Gemini product research failed on %s (HTTP %s, code=%s): %s",
+                model_name,
+                getattr(exc, "code", None),
+                err_code,
+                getattr(exc, "message", ""),
+            )
+            last_error_tuple = (
+                {
+                    "configured": True,
+                    "status": "error",
+                    "error_code": err_code,
+                    "grounding_used": False,
+                    "grounding_available": False,
+                    "message": err_msg,
+                },
+                http_status,
+            )
+            # Never fall back when grounding is required or key is invalid
+            if use_grounding or err_code in ("invalid_api_key", "invalid_request"):
+                return last_error_tuple
+            if idx + 1 >= len(models_to_try):
+                return last_error_tuple
+        except Exception as exc:
+            exc_names = {cls.__name__ for cls in type(exc).__mro__}
+            if isinstance(exc, TimeoutError) or any("Timeout" in n for n in exc_names):
+                return {
+                    "configured": True,
+                    "status": "error",
+                    "error_code": "provider_timeout",
+                    "grounding_used": False,
+                    "message": "Product research request timed out. Please retry.",
+                }, 504
+            if any(
+                n in {"ConnectionError", "ConnectError", "MaxRetryError", "NameResolutionError", "GAIError", "SSLError"}
+                or "Connection" in n or "Network" in n
+                for n in exc_names
+            ):
+                return {
+                    "configured": True,
+                    "status": "error",
+                    "error_code": "network_error",
+                    "grounding_used": False,
+                    "message": "Unable to reach Gemini AI service. Check network connectivity.",
+                }, 503
+            app.logger.exception("Unexpected product research error")
+            return {
                 "configured": True,
                 "status": "error",
-                "error_code": "quota_exceeded",
-                "message": "SearchApi free search quota exhausted or rate limit reached. Please try again later."
-            }), 429
-        if any(kw in lower_err for kw in ("invalid api key", "unauthorized", "unauthenticated")):
-            return jsonify({
-                "configured": True,
-                "status": "error",
-                "error_code": "invalid_api_key",
-                "message": "Invalid or unauthorized SearchApi key. Please check your SEARCHAPI_API_KEY in .env."
-            }), 502
-        detail = f": {provider_err}" if provider_err else ""
-        return jsonify({
+                "error_code": "provider_error",
+                "grounding_used": False,
+                "message": "Unexpected error during product research.",
+            }, 500
+
+    if response is None:
+        return last_error_tuple or ({"status": "error", "error_code": "provider_error", "message": "Product research failed."}, 502)
+
+    retrieved_at = utc_now().isoformat()
+    grounding_sources = extract_grounding_sources(response) if use_grounding else []
+
+    # Requirement 12: Never silently fall back to ungrounded listings when search grounding fails
+    if use_grounding and not grounding_sources:
+        return {
             "configured": True,
             "status": "error",
-            "error_code": "provider_error",
-            "message": f"SearchApi returned HTTP {response.status_code}{detail}"
-        }), 502
+            "error_code": "grounding_unavailable",
+            "grounding_used": False,
+            "grounding_available": False,
+            "retrieved_at": retrieved_at,
+            "message": "Google Search grounding did not return verified web sources for this query. No unverified listings were fabricated.",
+        }, 503
 
     try:
-        payload = response.json()
-    except Exception:
-        return jsonify({
+        parsed = parse_json_payload(response.text or "")
+    except Exception as exc:
+        app.logger.warning("Failed to parse Gemini product research JSON: %s", exc)
+        return {
             "configured": True,
             "status": "error",
             "error_code": "invalid_provider_response",
-            "message": "Invalid JSON response from SearchApi"
-        }), 502
+            "grounding_used": bool(grounding_sources),
+            "message": "Gemini returned an unreadable product research format. Please retry.",
+        }, 502
 
-    if payload.get("error"):
-        err_text = str(payload.get("error"))
-        lower_err = err_text.lower()
-        if any(kw in lower_err for kw in ("quota", "rate limit", "used all", "credit", "upgrade your plan")):
-            return jsonify({
-                "configured": True,
-                "status": "error",
-                "error_code": "quota_exceeded",
-                "message": "SearchApi free search quota exhausted or rate limit reached. Please try again later."
-            }), 429
-        if any(kw in lower_err for kw in ("invalid api key", "unauthorized", "unauthenticated")):
-            return jsonify({
-                "configured": True,
-                "status": "error",
-                "error_code": "invalid_api_key",
-                "message": "Invalid or unauthorized SearchApi key. Please check your SEARCHAPI_API_KEY in .env."
-            }), 502
-        return jsonify({
-            "configured": True,
-            "status": "error",
-            "error_code": "provider_error",
-            "message": f"SearchApi error: {err_text}"
-        }), 502
+    raw_items = parsed.get("items") or []
+    if not isinstance(raw_items, list):
+        raw_items = []
 
-    results = []
-    store_terms = STORE_MATCHES.get(store_filter, ())
-    shopping_results = (
-        payload.get("shopping_results")
-        or payload.get("categorized_shopping_results")
-        or payload.get("organic_results")
-        or []
+    allowed_urls = {s["url"] for s in grounding_sources}
+    store_badge = (
+        f"AI Research ({store_filter} filter — unverified)"
+        if store_filter and store_filter not in ("Any store", "All Stores")
+        else "AI Research • Unverified Estimate"
     )
 
-    for item in shopping_results[:30]:
-        title = str(item.get("title") or "")
-        raw_seller = str(item.get("seller") or item.get("source") or "Online Store")
-        seller = normalize_store_name(raw_seller)
-        if store_terms and not any(term in seller.lower() for term in store_terms):
+    results = []
+    for raw in raw_items[:8]:
+        if not isinstance(raw, dict):
             continue
+        brand = str(raw.get("brand") or "").strip()
+        model_label = str(raw.get("model") or "").strip()
+        title = str(raw.get("title") or f"{brand} {model_label}".strip() or clean_query).strip()[:300]
+        category = str(raw.get("category") or "Product").strip()[:80]
+        specs = [str(s).strip() for s in (raw.get("specs") or []) if str(s).strip()][:6]
+        pros = [str(p).strip() for p in (raw.get("pros") or []) if str(p).strip()][:4]
+        cons = [str(c).strip() for c in (raw.get("cons") or []) if str(c).strip()][:4]
+        best_for = str(raw.get("best_for") or "").strip()[:240]
 
-        raw_price_str = str(item.get("price") or "").strip()
-        extracted_price = item.get("extracted_price")
-        if extracted_price is None:
-            match = re.search(r"[\d,]+(?:\.\d+)?", raw_price_str)
-            if match:
-                extracted_price = match.group(0).replace(",", "")
-        elif isinstance(extracted_price, str):
-            extracted_price = extracted_price.replace(",", "")
-        try:
-            numeric_price = float(extracted_price)
-        except (TypeError, ValueError):
-            numeric_price = None
+        est_note = raw.get("estimated_price_note")
+        est_note = str(est_note).strip() if est_note is not None and str(est_note).strip() else ""
+        if est_note.lower() in ("null", "none", "n/a", "unavailable"):
+            est_note = ""
 
-        if numeric_price is not None and numeric_price <= 0:
-            numeric_price = None
+        if use_grounding and grounding_sources:
+            ver_price = raw.get("verified_price_note")
+            ver_price = str(ver_price).strip() if ver_price is not None and str(ver_price).strip() else ""
+            ver_src_name = str(raw.get("verified_source_name") or "").strip()
+            ver_src_url = str(raw.get("verified_source_url") or "").strip()
+            if ver_src_url not in allowed_urls:
+                ver_src_url = ""
 
-        if is_suspicious_offer(query, title, numeric_price or 0.0):
-            continue
+            if ver_price and ver_src_url:
+                price_display = ver_price
+                price_status = "verified_from_source"
+                verification_status = "verified_grounded"
+                item_store = ver_src_name or urlparse(ver_src_url).netloc
+                item_url = ver_src_url
+                item_sources = [{"title": item_store, "url": ver_src_url}]
+            else:
+                price_display = f"{est_note}" if est_note else "Live price not in retrieved sources"
+                price_status = "ai_estimate" if est_note else "unavailable"
+                verification_status = "grounded_without_price"
+                item_store = grounding_sources[0]["title"]
+                item_url = grounding_sources[0]["url"]
+                item_sources = grounding_sources[:3]
+        else:
+            # Strict non-fabrication in ungrounded free-tier mode
+            if est_note:
+                if "estimate" not in est_note.lower() and "unverified" not in est_note.lower():
+                    price_display = f"{est_note} (AI Estimate)"
+                else:
+                    price_display = est_note
+                price_status = "ai_estimate"
+            else:
+                price_display = "Live price unavailable"
+                price_status = "unavailable"
+            verification_status = "ai_estimate_unverified"
+            item_store = store_badge
+            item_url = None
+            item_sources = []
 
-        if not raw_price_str and numeric_price is not None:
-            raw_price_str = f"₹{int(numeric_price):,}" if numeric_price.is_integer() else f"₹{numeric_price:,.2f}"
-        elif raw_price_str and not any(c in raw_price_str for c in ("₹", "$", "£", "€")):
-            raw_price_str = f"₹{raw_price_str}"
-
-        product_url = str(item.get("product_link") or item.get("offers_link") or item.get("link") or "")
-        if urlparse(product_url).scheme not in ("http", "https"):
-            product_url = ""
-
-        thumbnail_url = str(item.get("thumbnail") or item.get("image") or "")
+        specs_summary = " • ".join(specs[:3])
+        delivery_summary = specs_summary[:180] if specs_summary else best_for[:180]
 
         results.append({
-            "title": title[:300],
-            "price": raw_price_str if raw_price_str else (numeric_price if numeric_price else "Price unavailable"),
-            "price_string": raw_price_str,
-            "numeric_price": numeric_price,
-            "extracted_price": numeric_price,
+            "brand": brand,
+            "model": model_label,
+            "title": title,
+            "category": category,
+            "specs": specs,
+            "pros": pros,
+            "cons": cons,
+            "best_for": best_for,
+            "price": price_display,
+            "price_string": price_display,
+            "price_status": price_status,
+            "numeric_price": None,
+            "extracted_price": None,
             "currency": "INR",
-            "source": seller,
-            "store": seller,
-            "thumbnail": thumbnail_url,
-            "product_url": product_url,
-            "rating": item.get("rating"),
-            "reviews": item.get("reviews"),
-            "delivery": item.get("delivery_return") or item.get("delivery") or "",
-            "product_id": str(item.get("product_id") or "")
+            "source": item_store,
+            "store": item_store,
+            "thumbnail": None,
+            "product_url": item_url,
+            "source_urls": item_sources,
+            "rating": None,
+            "reviews": None,
+            "delivery": delivery_summary,
+            "verification_status": verification_status,
+            "retrieved_at": retrieved_at,
         })
+
+    comparison_summary = str(parsed.get("comparison_summary") or "").strip()
+    query_type = str(parsed.get("query_type") or "product_research").strip()
+    disclaimer = (
+        "Grounded with Google Search sources. Check source links before purchasing."
+        if use_grounding
+        else "AI product research (Gemini free tier; live Google Search grounding unavailable). Prices are unverified AI estimates only; live store prices, ratings, and purchase links are omitted."
+    )
 
     response_data = {
         "status": "success",
-        "query": query,
+        "query": clean_query,
+        "query_type": query_type,
         "store": store_filter,
-        "provider": "searchapi",
+        "provider": "gemini",
+        "model": MODEL,
+        "research_mode": "google_search_grounded" if use_grounding else "ai_estimate_ungrounded",
+        "grounding_used": bool(use_grounding and grounding_sources),
+        "grounding_available": GEMINI_GROUNDING_ENABLED,
+        "grounding_status": "verified_grounded" if use_grounding else "unavailable_on_free_tier",
+        "comparison_summary": comparison_summary,
+        "disclaimer": disclaimer,
+        "source_urls": grounding_sources,
+        "retrieved_at": retrieved_at,
         "results": results,
         "products": results,
         "items": results,
         "total": len(results),
         "count": len(results),
-        "cached": False
+        "cached": False,
     }
 
-    # Store in memory cache only if valid results were found
     if results:
-        set_cached_search(query, store_filter, response_data)
+        set_cached_search(clean_query, store_filter, response_data, use_grounding=use_grounding)
 
-    return jsonify(response_data)
+    return response_data, 200
+
+
+@app.get("/api/search-products")
+def search_products():
+    """AI-powered product research and comparison via Gemini API (preserves Android Compare contract)."""
+    query = request.args.get("q", "").strip()
+    store_filter = request.args.get("store", "All Stores")
+    if store_filter in ("All Stores", "Any store", "all", ""):
+        store_filter = "Any store"
+
+    grounding_arg = request.args.get("grounding")
+    require_grounding = None
+    if grounding_arg is not None:
+        require_grounding = grounding_arg.strip().lower() in ("true", "1", "yes")
+
+    payload, status_code = run_gemini_product_research(
+        query=query,
+        store_filter=store_filter,
+        require_grounding=require_grounding,
+    )
+    return jsonify(payload), status_code
+
+
+@app.route("/api/product-research", methods=["GET", "POST"])
+def product_research():
+    """Dedicated structured AI product research endpoint supporting GET query params or POST JSON."""
+    if request.method == "POST":
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):
+            return jsonify({"status": "error", "error_code": "invalid_request", "message": "Provide a JSON body with 'query'."}), 400
+        query = str(data.get("query") or data.get("q") or "").strip()
+        store_filter = str(data.get("store") or "Any store").strip()
+        require_grounding = data.get("require_grounding")
+        if require_grounding is not None:
+            require_grounding = bool(require_grounding)
+    else:
+        query = request.args.get("q", request.args.get("query", "")).strip()
+        store_filter = request.args.get("store", "Any store").strip()
+        grounding_arg = request.args.get("grounding")
+        require_grounding = None if grounding_arg is None else grounding_arg.strip().lower() in ("true", "1", "yes")
+
+    if store_filter in ("All Stores", "all", ""):
+        store_filter = "Any store"
+
+    payload, status_code = run_gemini_product_research(
+        query=query,
+        store_filter=store_filter,
+        require_grounding=require_grounding,
+    )
+    return jsonify(payload), status_code
 
 
 @app.get("/health")
 @app.get("/api/health")
 def api_health():
-    """Health check endpoint providing status of backend, database, and API integrations."""
+    """Health check endpoint providing status of backend, database, and Gemini AI capabilities."""
     db_connected = False
     active_alerts = 0
     try:
@@ -1121,9 +1317,12 @@ def api_health():
         "platform": hosting_platform,
         "gemini_configured": client is not None,
         "gemini_model": MODEL,
-        "searchapi_configured": bool(SEARCHAPI_API_KEY),
-        "serpapi_configured": bool(SEARCHAPI_API_KEY),  # For backward-compatibility with older Android clients
-        "provider": "searchapi",
+        "research_configured": client is not None,
+        "grounding_enabled": GEMINI_GROUNDING_ENABLED,
+        "grounding_supported_on_free_tier": GROUNDING_SUPPORTED_ON_FREE_TIER,
+        "searchapi_configured": False,
+        "serpapi_configured": False,
+        "provider": "gemini",
         "database_connected": db_connected,
         "database_path": str(DATABASE_PATH.name),
         "database_persistent_volume": is_volume,
@@ -1147,99 +1346,28 @@ def delete_price_alert(alert_id):
     return jsonify({"deleted": True})
 
 
-def fetch_shopping_context(query: str) -> str:
-    """Fetch live shopping data for product/price questions and format as market context for Gemini."""
-    if not SEARCHAPI_API_KEY:
-        return ""
-    q_lower = query.lower()
-    shopping_keywords = (
-        "price", "cost", "buy", "recommend", "best", "compare", "vs", "versus",
-        "under", "budget", "cheap", "deal", "discount", "offer", "store",
-        "phone", "mobile", "laptop", "headphone", "earphone", "earbuds", "watch",
-        "tv", "camera", "tablet", "iphone", "samsung", "sony", "boat", "apple",
-        "macbook", "ipad", "pixel", "oneplus", "xiaomi", "redmi", "realme"
-    )
-    if not any(kw in q_lower for kw in shopping_keywords) and len(query.split()) < 2:
-        return ""
-
-    search_q = re.sub(
-        r"^(can you|please|tell me|what is the price of|price of|what are the best|best|recommend me|show me|find me)\s+",
-        "",
-        query,
-        flags=re.IGNORECASE,
-    ).strip()
-    if not search_q:
-        search_q = query
-
-    try:
-        cached = get_cached_search(search_q, "Any store")
-        items = []
-        if cached and "results" in cached:
-            items = cached.get("results", [])[:5]
-        else:
-            resp = requests.get(
-                "https://www.searchapi.io/api/v1/search",
-                params={
-                    "engine": "google_shopping",
-                    "q": sanitize_search_query(search_q),
-                    "gl": "in",
-                    "hl": "en",
-                    "api_key": SEARCHAPI_API_KEY,
-                },
-                timeout=8,
-            )
-            if resp.status_code == 200:
-                p = resp.json()
-                raw_items = (
-                    p.get("shopping_results")
-                    or p.get("categorized_shopping_results")
-                    or p.get("organic_results")
-                    or []
-                )
-                for item in raw_items[:5]:
-                    title = str(item.get("title") or "")
-                    seller = normalize_store_name(str(item.get("seller") or item.get("source") or "Online Store"))
-                    raw_price = str(item.get("price") or "")
-                    if title and raw_price:
-                        items.append({"title": title, "price": raw_price, "store": seller})
-
-        if not items:
-            return ""
-
-        context_lines = ["[LIVE GOOGLE SHOPPING MARKET DATA]"]
-        for it in items[:4]:
-            t = it.get("title") or ""
-            p = it.get("price_string") or it.get("price") or ""
-            s = it.get("store") or it.get("source") or "Online Store"
-            context_lines.append(f"- {t} | Price: {p} | Retailer: {s}")
-        context_lines.append("Use these real live listings in your response.")
-        return "\n".join(context_lines)
-    except Exception as exc:
-        app.logger.info("Could not fetch shopping context for chat: %s", exc)
-        return ""
-
-
 @app.post("/chat")
 def chat():
     if client is None:
         return error_response(
             "Gemini is not configured yet. Add GEMINI_API_KEY to your .env file and restart the app.",
             503,
+            error_code="missing_api_key",
         )
 
     data = request.get_json(silent=True)
     if not isinstance(data, dict):
-        return error_response("Please send a valid chat message.", 400)
+        return error_response("Please send a valid chat message.", 400, error_code="invalid_request")
 
     message = data.get("message")
     if not isinstance(message, str):
-        return error_response("Please enter a text message.", 400)
+        return error_response("Please enter a text message.", 400, error_code="invalid_request")
 
     message = message.strip()
     if not message:
-        return error_response("Please enter a message.", 400)
+        return error_response("Please enter a message.", 400, error_code="invalid_request")
     if len(message) > 2000:
-        return error_response("Your message is too long. Please keep it under 2,000 characters.", 400)
+        return error_response("Your message is too long. Please keep it under 2,000 characters.", 400, error_code="query_too_long")
 
     contents = []
     history = data.get("history", [])
@@ -1260,29 +1388,43 @@ def chat():
                     )
                 )
 
-    shopping_ctx = fetch_shopping_context(message)
-    user_prompt = f"{shopping_ctx}\n\nUser Question: {message}" if shopping_ctx else message
-
     contents.append(
-        types.Content(role="user", parts=[types.Part.from_text(text=user_prompt)])
+        types.Content(role="user", parts=[types.Part.from_text(text=message)])
     )
 
+    chat_tools = [types.Tool(google_search=types.GoogleSearch())] if GEMINI_GROUNDING_ENABLED else None
+    retrieved_at = utc_now().isoformat()
+
     try:
+        gen_config = types.GenerateContentConfig(
+            system_instruction=SYSTEM_PROMPT,
+            max_output_tokens=768,
+            thinking_config=types.ThinkingConfig(thinking_level="low"),
+        )
+        if chat_tools:
+            gen_config.tools = chat_tools
+
         response = client.models.generate_content(
             model=MODEL,
             contents=contents,
-            config=types.GenerateContentConfig(
-                system_instruction=SYSTEM_PROMPT,
-                max_output_tokens=512,
-                thinking_config=types.ThinkingConfig(thinking_level="low"),
-            ),
+            config=gen_config,
         )
         reply = (response.text or "").strip()
         if not reply:
             return error_response(
-                "I couldn't create a reply just now. Please try again.", 502
+                "I couldn't create a reply just now. Please try again.",
+                502,
+                error_code="empty_response",
             )
-        return jsonify({"status": "success", "reply": reply})
+        sources = extract_grounding_sources(response) if chat_tools else []
+        return jsonify({
+            "status": "success",
+            "reply": reply,
+            "model": MODEL,
+            "grounding_used": bool(sources),
+            "source_urls": sources,
+            "retrieved_at": retrieved_at,
+        })
 
     except errors.APIError as exc:
         app.logger.error(
@@ -1290,48 +1432,19 @@ def chat():
             exc.code,
             getattr(exc, "message", "No error details returned"),
         )
-        if exc.code in (401, 403):
-            return error_response(
-                "Gemini could not authorize this request. Check that your API key is active and has access to the selected model.",
-                502,
-            )
-        if exc.code == 429:
-            api_message = str(getattr(exc, "message", "")).lower()
-            if "per day" in api_message or "quota" in api_message:
-                fallback_reply = generate_fallback_reply(contents)
-                if fallback_reply:
-                    return jsonify({"reply": fallback_reply})
-                return error_response(
-                    "The Gemini daily request quota for this model has been reached. Please try again after the quota resets, or review your Gemini API plan and limits.",
-                    503,
-                )
-            return error_response(
-                "Gemini is receiving too many requests right now. Please try again shortly.",
-                503,
-            )
-        if exc.code in (503, 504):
+        http_status, err_code, err_msg = classify_gemini_api_error(exc, grounding_requested=False)
+        if exc.code in (429, 503, 504) and not GEMINI_GROUNDING_ENABLED:
             fallback_reply = generate_fallback_reply(contents)
             if fallback_reply:
-                return jsonify({"reply": fallback_reply})
-        if exc.code >= 500:
-            return error_response(
-                "Gemini is temporarily unavailable. Please wait a short time and try again.",
-                503,
-            )
-        if exc.code == 404:
-            return error_response(
-                f"The configured Gemini model '{MODEL}' was not found or is unavailable to this API key. Check GEMINI_MODEL in .env and restart the app.",
-                502,
-            )
-        if exc.code == 400:
-            return error_response(
-                "Gemini rejected the request settings. Check the model and generation settings in backend.py, then restart the app.",
-                502,
-            )
-        return error_response(
-            f"Gemini couldn't complete that request (HTTP {exc.code}). Please try again in a moment.",
-            502,
-        )
+                return jsonify({
+                    "status": "success",
+                    "reply": fallback_reply,
+                    "model": FALLBACK_MODEL,
+                    "grounding_used": False,
+                    "source_urls": [],
+                    "retrieved_at": retrieved_at,
+                })
+        return error_response(err_msg, http_status, error_code=err_code)
     except Exception as exc:
         exception_names = {item.__name__ for item in type(exc).__mro__}
         if isinstance(exc, TimeoutError) or any(
@@ -1341,10 +1454,18 @@ def chat():
             app.logger.warning("Gemini request timed out")
             fallback_reply = generate_fallback_reply(contents)
             if fallback_reply:
-                return jsonify({"reply": fallback_reply})
+                return jsonify({
+                    "status": "success",
+                    "reply": fallback_reply,
+                    "model": FALLBACK_MODEL,
+                    "grounding_used": False,
+                    "source_urls": [],
+                    "retrieved_at": retrieved_at,
+                })
             return error_response(
                 "Gemini is taking longer than expected. Please try again in a moment.",
                 504,
+                error_code="provider_timeout",
             )
         if any(
             name in {"ConnectionError", "ConnectError", "MaxRetryError", "NameResolutionError", "GAIError", "SSLError"}
@@ -1355,11 +1476,13 @@ def chat():
             return error_response(
                 "Unable to connect to Gemini AI. Please check your internet connection and try again.",
                 503,
+                error_code="network_error",
             )
         app.logger.exception("Unexpected chatbot error")
         return error_response(
             "Something went wrong while preparing the reply. Please try again.",
             500,
+            error_code="provider_error",
         )
 
 

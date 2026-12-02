@@ -200,7 +200,7 @@
         android:paddingEnd="16dp"
         android:paddingTop="6dp"
         android:paddingBottom="6dp"
-        android:text="Search any product to compare prices across stores."
+        android:text="Search any product for Gemini AI specs, comparisons, and price research."
         android:textColor="@color/muted_text"
         android:textSize="12sp" />
 

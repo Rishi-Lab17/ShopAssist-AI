@@ -8,5 +8,8 @@ data class ServerHealth(
     val serpapiConfigured: Boolean,
     val checkIntervalHours: Int,
     val maxAlertsPerEmail: Int,
-    val serverTime: String
+    val serverTime: String,
+    val researchConfigured: Boolean = geminiConfigured,
+    val groundingEnabled: Boolean = false,
+    val provider: String = "gemini"
 )

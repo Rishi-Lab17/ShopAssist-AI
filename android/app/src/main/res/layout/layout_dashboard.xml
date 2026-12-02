@@ -237,7 +237,7 @@
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="Compare Product Prices"
+                        android:text="Compare &amp; Research Products"
                         android:textColor="@color/ink_text"
                         android:textSize="15sp"
                         android:textStyle="bold" />
@@ -246,7 +246,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="2dp"
-                        android:text="Search across Amazon, Walmart, Best Buy, and eBay in real-time with Google Shopping data."
+                        android:text="Discover products, compare specs, and get Gemini AI shopping research with clear verification status."
                         android:textColor="@color/muted_text"
                         android:textSize="12sp"
                         android:lineSpacingExtra="1dp" />

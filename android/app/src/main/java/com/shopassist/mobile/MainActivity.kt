@@ -106,6 +106,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnCompareConfigure: MaterialButton
     private lateinit var productAdapter: ProductAdapter
     private var selectedStore: String = "All Stores"
+    private var lastResearchSummary: String = ""
+    private var lastResearchDisclaimer: String = ""
 
     // Alerts UI
     private lateinit var tvAlertsHeaderTitle: TextView
@@ -446,7 +448,7 @@ class MainActivity : AppCompatActivity() {
                         Toast.makeText(this, "Could not open browser: ${e.message}", Toast.LENGTH_SHORT).show()
                     }
                 } else {
-                    Toast.makeText(this, "Store link unavailable for this product.", Toast.LENGTH_SHORT).show()
+                    showProductResearchDetailsDialog(product)
                 }
             },
             onSetAlertClick = { product ->
@@ -517,21 +519,34 @@ class MainActivity : AppCompatActivity() {
         pbCompareLoading.visibility = View.VISIBLE
         llCompareEmptyState.visibility = View.GONE
         llCompareErrorState.visibility = View.GONE
-        tvCompareStatus.text = "Searching live prices for \"$query\"..."
+        tvCompareStatus.text = "Researching \"$query\" with Gemini AI..."
 
         lifecycleScope.launch {
             try {
-                val result = repository.searchProducts(query, selectedStore)
-                result.onSuccess { products ->
-                    productAdapter.submitList(products)
-                    if (products.isEmpty()) {
+                val result = repository.researchProducts(query, selectedStore)
+                result.onSuccess { res ->
+                    lastResearchSummary = res.comparisonSummary
+                    lastResearchDisclaimer = res.disclaimer
+                    productAdapter.submitList(res.items)
+                    if (res.items.isEmpty()) {
                         rvCompareProducts.visibility = View.GONE
                         llCompareEmptyState.visibility = View.VISIBLE
-                        tvCompareStatus.text = "No products found for \"$query\". Try a different search term or store filter."
+                        tvCompareStatus.text = "No research results found for \"$query\". Try a broader product name."
                     } else {
                         rvCompareProducts.visibility = View.VISIBLE
                         llCompareEmptyState.visibility = View.GONE
-                        tvCompareStatus.text = "Found ${products.size} offers for \"$query\"."
+                        val modeLabel = if (res.groundingUsed) {
+                            "Verified grounded research"
+                        } else {
+                            "AI research (unverified estimates • no live store links)"
+                        }
+                        val cacheLabel = if (res.cached) " • Cached" else ""
+                        val summaryPreview = if (res.comparisonSummary.isNotBlank()) {
+                            "\n${res.comparisonSummary}"
+                        } else {
+                            ""
+                        }
+                        tvCompareStatus.text = "Found ${res.items.size} items • $modeLabel$cacheLabel$summaryPreview"
                     }
                 }.onFailure { error ->
                     rvCompareProducts.visibility = View.GONE
@@ -550,13 +565,78 @@ class MainActivity : AppCompatActivity() {
                 rvCompareProducts.visibility = View.GONE
                 llCompareEmptyState.visibility = View.GONE
                 llCompareErrorState.visibility = View.VISIBLE
-                tvCompareErrorTitle.text = "Price Search Error"
+                tvCompareErrorTitle.text = "Product Research Error"
                 tvCompareErrorMessage.text = "Unexpected error: ${e.message}"
-                tvCompareStatus.text = "Search error: ${e.message}"
+                tvCompareStatus.text = "Research error: ${e.message}"
             } finally {
                 pbCompareLoading.visibility = View.GONE
             }
         }
+    }
+
+    private fun showProductResearchDetailsDialog(product: ProductSearchResult) {
+        val body = buildString {
+            if (!product.brand.isNullOrBlank() || !product.model.isNullOrBlank()) {
+                append("Brand / Model: ${listOfNotNull(product.brand, product.model).joinToString(" ")}\n")
+            }
+            if (!product.category.isNullOrBlank()) {
+                append("Category: ${product.category}\n")
+            }
+            append("Price Info: ${product.price}\n")
+            val verificationDesc = when (product.verificationStatus) {
+                "verified_grounded" -> "Verified from retrieved Google Search source"
+                "grounded_without_price" -> "Grounded source found (no live price extracted)"
+                else -> "Unverified AI estimate (live Google Search grounding unavailable)"
+            }
+            append("Verification: $verificationDesc\n")
+            if (!product.retrievedAt.isNullOrBlank()) {
+                append("Retrieved: ${product.retrievedAt}\n")
+            }
+            if (product.specs.isNotEmpty()) {
+                append("\nSpecifications:\n")
+                product.specs.forEach { append("• $it\n") }
+            }
+            if (product.pros.isNotEmpty()) {
+                append("\nStrengths:\n")
+                product.pros.forEach { append("+ $it\n") }
+            }
+            if (product.cons.isNotEmpty()) {
+                append("\nTrade-offs:\n")
+                product.cons.forEach { append("- $it\n") }
+            }
+            if (!product.bestFor.isNullOrBlank()) {
+                append("\nBest For: ${product.bestFor}\n")
+            }
+            if (lastResearchSummary.isNotBlank()) {
+                append("\nComparison / Verdict:\n$lastResearchSummary\n")
+            }
+            if (product.sourceUrls.isNotEmpty()) {
+                append("\nSources:\n")
+                product.sourceUrls.forEach { append("• ${it.title}: ${it.url}\n") }
+            } else {
+                append("\nSources: None (live web grounding unavailable on free tier)\n")
+            }
+            if (lastResearchDisclaimer.isNotBlank()) {
+                append("\nNote: $lastResearchDisclaimer")
+            }
+        }
+
+        val builder = AlertDialog.Builder(this)
+            .setTitle(product.title)
+            .setMessage(body.trim())
+            .setPositiveButton("Close", null)
+
+        val firstUrl = product.sourceUrls.firstOrNull()?.url
+        if (!firstUrl.isNullOrBlank()) {
+            builder.setNeutralButton("Open Source") { _, _ ->
+                try {
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(firstUrl)))
+                } catch (e: Exception) {
+                    Toast.makeText(this, "Could not open source link: ${e.message}", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+        builder.show()
     }
 
     private fun setupAlerts() {
@@ -866,7 +946,14 @@ class MainActivity : AppCompatActivity() {
                 if (healthResult.isSuccess) {
                     val health = healthResult.getOrThrow()
                     tvTestStatus.setTextColor(Color.parseColor("#28B77A"))
-                    tvTestStatus.text = "✓ Connected (${latency}ms): ${health.service} (Gemini: ${if (health.geminiConfigured) "Active" else "Missing Key"}, SearchApi: ${if (health.serpapiConfigured) "Active" else "Disabled"})"
+                    val researchLabel = if (health.groundingEnabled) {
+                        "Grounded Search"
+                    } else if (health.researchConfigured) {
+                        "AI Research Mode"
+                    } else {
+                        "Disabled"
+                    }
+                    tvTestStatus.text = "✓ Connected (${latency}ms): ${health.service} (Gemini: ${if (health.geminiConfigured) "Active" else "Missing Key"}, Research: $researchLabel)"
                 } else {
                     val err = healthResult.exceptionOrNull()?.message ?: "Unreachable"
                     tvTestStatus.setTextColor(Color.parseColor("#E53935"))

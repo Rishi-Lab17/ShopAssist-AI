@@ -14,74 +14,100 @@ class CompareErrorClassifierTest {
     private val prodUrl = "https://shopassist-ai-f6hl.onrender.com"
 
     @Test
-    fun `429 quota error mentioning SearchApi is NOT misclassified as missing key`() {
+    fun `429 quota error is classified as AI Usage Quota Reached and NOT missing key`() {
         val error = ApiHttpException(
             statusCode = 429,
             errorCode = "quota_exceeded",
             providerConfigured = true,
-            message = "SearchApi free search quota exhausted or rate limit reached. Please try again later."
+            message = "Gemini API quota limit reached. Please wait for quota reset or check your Gemini API plan."
         )
 
         val ui = CompareErrorClassifier.classify(error, prodUrl, isEmulator = false)
 
-        assertEquals("Search Quota Reached", ui.title)
+        assertEquals("AI Usage Quota Reached", ui.title)
         assertFalse(ui.title.contains("Key Required"))
         assertFalse(ui.statusText.contains("not configured"))
         assertTrue(ui.message.contains("quota", ignoreCase = true))
     }
 
     @Test
-    fun `legacy exception with SearchApi quota message is classified as quota reached`() {
-        val error = Exception("SearchApi free search quota exhausted or rate limit reached.")
+    fun `429 rate_limited error is classified as AI Usage Quota Reached`() {
+        val error = ApiHttpException(
+            statusCode = 429,
+            errorCode = "rate_limited",
+            providerConfigured = true,
+            message = "Gemini API rate limit reached due to too many requests."
+        )
 
         val ui = CompareErrorClassifier.classify(error, prodUrl, isEmulator = false)
 
-        assertEquals("Search Quota Reached", ui.title)
+        assertEquals("AI Usage Quota Reached", ui.title)
         assertFalse(ui.statusText.contains("not configured"))
     }
 
     @Test
-    fun `503 missing key error is classified as Search Provider Key Required`() {
+    fun `503 missing_api_key error is classified as Gemini API Key Required`() {
         val error = ApiHttpException(
             statusCode = 503,
             errorCode = "missing_api_key",
             providerConfigured = false,
-            message = "SearchApi key not configured on backend. Add SEARCHAPI_API_KEY to your .env file."
+            message = "Gemini is not configured on backend. Add GEMINI_API_KEY to your environment."
         )
 
         val ui = CompareErrorClassifier.classify(error, prodUrl, isEmulator = false)
 
-        assertEquals("Search Provider Key Required", ui.title)
-        assertEquals("Notice: SearchApi key not configured on backend.", ui.statusText)
+        assertEquals("Gemini API Key Required", ui.title)
+        assertEquals("Notice: Gemini API key not configured on backend.", ui.statusText)
     }
 
     @Test
-    fun `502 invalid SearchApi key is classified as invalid key not missing key`() {
+    fun `grounding_unavailable and grounding_quota_exceeded are classified distinctly`() {
+        val unavailable = ApiHttpException(
+            statusCode = 503,
+            errorCode = "grounding_unavailable",
+            providerConfigured = true,
+            message = "Google Search grounding did not return verified web sources."
+        )
+        val ui1 = CompareErrorClassifier.classify(unavailable, prodUrl, isEmulator = false)
+        assertEquals("Live Web Grounding Unavailable", ui1.title)
+
+        val quota = ApiHttpException(
+            statusCode = 429,
+            errorCode = "grounding_quota_exceeded",
+            providerConfigured = true,
+            message = "Google Search grounding quota is exhausted or unavailable on this Gemini API tier."
+        )
+        val ui2 = CompareErrorClassifier.classify(quota, prodUrl, isEmulator = false)
+        assertEquals("Live Web Grounding Unavailable", ui2.title)
+    }
+
+    @Test
+    fun `502 invalid_api_key is classified as Gemini API Key Invalid`() {
         val error = ApiHttpException(
             statusCode = 502,
             errorCode = "invalid_api_key",
             providerConfigured = true,
-            message = "Invalid or unauthorized SearchApi key. Please check your SEARCHAPI_API_KEY in .env."
+            message = "Gemini could not authorize this request. Check that GEMINI_API_KEY is active and valid."
         )
 
         val ui = CompareErrorClassifier.classify(error, prodUrl, isEmulator = false)
 
-        assertEquals("Search Provider Key Invalid", ui.title)
+        assertEquals("Gemini API Key Invalid", ui.title)
         assertFalse(ui.statusText.contains("not configured"))
     }
 
     @Test
-    fun `502 generic SearchApi error is NOT misclassified as missing key`() {
+    fun `502 generic provider error is NOT misclassified as missing key`() {
         val error = ApiHttpException(
             statusCode = 502,
             errorCode = "provider_error",
             providerConfigured = true,
-            message = "SearchApi returned HTTP 500"
+            message = "Gemini returned an unreadable format."
         )
 
         val ui = CompareErrorClassifier.classify(error, prodUrl, isEmulator = false)
 
-        assertEquals("Price Search Unavailable", ui.title)
+        assertEquals("Product Research Unavailable", ui.title)
         assertTrue(ui.message.contains("HTTP 502"))
         assertFalse(ui.statusText.contains("not configured"))
     }
@@ -93,14 +119,14 @@ class CompareErrorClassifierTest {
             prodUrl,
             isEmulator = false
         )
-        assertEquals("Search Request Timed Out", timeoutUi.title)
+        assertEquals("Research Request Timed Out", timeoutUi.title)
 
         val http504Ui = CompareErrorClassifier.classify(
-            ApiHttpException(504, "provider_timeout", true, "Search request timed out. Please try again."),
+            ApiHttpException(504, "provider_timeout", true, "Product research request timed out."),
             prodUrl,
             isEmulator = false
         )
-        assertEquals("Search Request Timed Out", http504Ui.title)
+        assertEquals("Research Request Timed Out", http504Ui.title)
     }
 
     @Test

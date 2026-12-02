@@ -3,8 +3,10 @@ package com.shopassist.mobile.data.api
 import com.shopassist.mobile.data.models.ChatMessage
 import com.shopassist.mobile.data.models.MessageSender
 import com.shopassist.mobile.data.models.PriceAlertItem
+import com.shopassist.mobile.data.models.ProductResearchResponse
 import com.shopassist.mobile.data.models.ProductSearchResult
 import com.shopassist.mobile.data.models.ServerHealth
+import com.shopassist.mobile.data.models.SourceLink
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -108,15 +110,24 @@ object ShopAssistApiClient {
             if (code in 200..299) {
                 val responseText = conn.inputStream.bufferedReader().use { it.readText() }
                 val json = JSONObject(responseText)
+                val geminiConfigured = json.optBoolean("gemini_configured", false)
+                val researchConfigured = json.optBoolean("research_configured", geminiConfigured)
+                val groundingEnabled = json.optBoolean("grounding_enabled", false)
                 val health = ServerHealth(
                     status = json.optSafeString("status") ?: "healthy",
                     service = json.optSafeString("service") ?: "ShopAssist AI",
-                    geminiConfigured = json.optBoolean("gemini_configured", false),
+                    geminiConfigured = geminiConfigured,
                     geminiModel = json.optSafeString("gemini_model") ?: "gemini-3.5-flash-lite",
-                    serpapiConfigured = json.optBoolean("searchapi_configured", json.optBoolean("serpapi_configured", false)),
+                    serpapiConfigured = json.optBoolean(
+                        "searchapi_configured",
+                        json.optBoolean("serpapi_configured", researchConfigured)
+                    ),
                     checkIntervalHours = json.optInt("check_interval_hours", 24),
                     maxAlertsPerEmail = json.optInt("max_price_alerts", json.optInt("max_alerts_per_email", 7)),
-                    serverTime = json.optSafeString("server_time") ?: ""
+                    serverTime = json.optSafeString("server_time") ?: "",
+                    researchConfigured = researchConfigured,
+                    groundingEnabled = groundingEnabled,
+                    provider = json.optSafeString("provider") ?: "gemini"
                 )
                 Result.success(health)
             } else {
@@ -184,11 +195,41 @@ object ShopAssistApiClient {
         }
     }
 
+    private fun JSONArray?.toStringList(): List<String> {
+        if (this == null) return emptyList()
+        val list = ArrayList<String>(length())
+        for (i in 0 until length()) {
+            val v = optString(i).trim()
+            if (v.isNotEmpty() && !v.equals("null", ignoreCase = true)) {
+                list.add(v)
+            }
+        }
+        return list
+    }
+
+    private fun JSONArray?.toSourceLinks(): List<SourceLink> {
+        if (this == null) return emptyList()
+        val list = ArrayList<SourceLink>(length())
+        for (i in 0 until length()) {
+            val obj = optJSONObject(i) ?: continue
+            val url = obj.optSafeString("url") ?: continue
+            val title = obj.optSafeString("title") ?: url
+            list.add(SourceLink(title = title, url = url))
+        }
+        return list
+    }
+
     suspend fun searchProducts(
         serverUrl: String,
         query: String,
         store: String? = null
-    ): Result<List<ProductSearchResult>> = withContext(Dispatchers.IO) {
+    ): Result<List<ProductSearchResult>> = researchProducts(serverUrl, query, store).map { it.items }
+
+    suspend fun researchProducts(
+        serverUrl: String,
+        query: String,
+        store: String? = null
+    ): Result<ProductResearchResponse> = withContext(Dispatchers.IO) {
         try {
             val encodedQ = URLEncoder.encode(query.trim(), "UTF-8")
             val storeParam = if (!store.isNullOrBlank() && store != "All Stores") {
@@ -216,17 +257,22 @@ object ShopAssistApiClient {
                     val rawPrice = obj.opt("price")
                     val formattedPrice = when (rawPrice) {
                         is Number -> String.format(Locale("en", "IN"), "₹%,.2f", rawPrice.toDouble())
-                        is String -> if (rawPrice.contains("₹") || rawPrice.contains("$") || rawPrice.contains("£") || rawPrice.contains("€")) {
-                            rawPrice
-                        } else {
-                            "₹$rawPrice"
+                        is String -> {
+                            val trimmed = rawPrice.trim()
+                            if (trimmed.isEmpty() || trimmed.equals("null", ignoreCase = true)) {
+                                "Live price unavailable"
+                            } else if (trimmed.all { it.isDigit() || it == ',' || it == '.' }) {
+                                "₹$trimmed"
+                            } else {
+                                trimmed
+                            }
                         }
-                        else -> "Price unavailable"
+                        else -> "Live price unavailable"
                     }
 
                     val storeName = obj.optSafeString("store")
                         ?: obj.optSafeString("source")
-                        ?: "Online Store"
+                        ?: "AI Research"
 
                     list.add(
                         ProductSearchResult(
@@ -237,11 +283,37 @@ object ShopAssistApiClient {
                             productUrl = obj.optSafeString("product_url"),
                             rating = if (obj.has("rating") && !obj.isNull("rating")) obj.optDouble("rating") else null,
                             reviews = if (obj.has("reviews") && !obj.isNull("reviews")) obj.optInt("reviews") else null,
-                            delivery = obj.optSafeString("delivery")
+                            delivery = obj.optSafeString("delivery"),
+                            brand = obj.optSafeString("brand"),
+                            model = obj.optSafeString("model"),
+                            category = obj.optSafeString("category"),
+                            specs = obj.optJSONArray("specs").toStringList(),
+                            pros = obj.optJSONArray("pros").toStringList(),
+                            cons = obj.optJSONArray("cons").toStringList(),
+                            bestFor = obj.optSafeString("best_for"),
+                            priceStatus = obj.optSafeString("price_status"),
+                            verificationStatus = obj.optSafeString("verification_status"),
+                            retrievedAt = obj.optSafeString("retrieved_at") ?: json.optSafeString("retrieved_at"),
+                            sourceUrls = obj.optJSONArray("source_urls").toSourceLinks()
                         )
                     )
                 }
-                Result.success(list)
+                Result.success(
+                    ProductResearchResponse(
+                        query = json.optSafeString("query") ?: query.trim(),
+                        queryType = json.optSafeString("query_type") ?: "product_research",
+                        provider = json.optSafeString("provider") ?: "gemini",
+                        model = json.optSafeString("model") ?: "gemini-3.5-flash-lite",
+                        researchMode = json.optSafeString("research_mode") ?: "ai_estimate_ungrounded",
+                        groundingUsed = json.optBoolean("grounding_used", false),
+                        comparisonSummary = json.optSafeString("comparison_summary") ?: "",
+                        disclaimer = json.optSafeString("disclaimer") ?: "",
+                        retrievedAt = json.optSafeString("retrieved_at"),
+                        cached = json.optBoolean("cached", false),
+                        sourceUrls = json.optJSONArray("source_urls").toSourceLinks(),
+                        items = list
+                    )
+                )
             } else {
                 val errorText = conn.errorStream?.bufferedReader()?.use { it.readText() } ?: "HTTP $code"
                 Result.failure(parseApiHttpException(code, errorText))

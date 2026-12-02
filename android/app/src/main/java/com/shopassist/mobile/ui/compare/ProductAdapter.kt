@@ -1,5 +1,7 @@
 package com.shopassist.mobile.ui.compare
 
+import android.graphics.Color
+import android.util.TypedValue
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -30,28 +32,45 @@ class ProductAdapter(
         holder.tvTitle.text = product.title
         holder.tvPrice.text = product.price
 
+        val isVerifiedPrice = product.priceStatus == "verified_from_source" ||
+            (product.priceStatus == null && product.productUrl != null)
+        if (product.price.length > 16) {
+            holder.tvPrice.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+        } else {
+            holder.tvPrice.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+        }
+        holder.tvPrice.setTextColor(
+            if (isVerifiedPrice) Color.parseColor("#28B77A") else Color.parseColor("#E65100")
+        )
+
         ImageLoader.load(scope, product.thumbnail, holder.ivThumbnail)
 
-        val ratingText = buildString {
+        val statusOrRatingText = buildString {
             if (product.rating != null) {
                 append("★ ").append(String.format("%.1f", product.rating))
                 if (product.reviews != null && product.reviews > 0) {
                     append(" (").append(product.reviews).append(")")
                 }
+            } else if (product.verificationStatus == "verified_grounded") {
+                append("Verified Source")
+            } else if (product.verificationStatus == "ai_estimate_unverified") {
+                append("AI Estimate")
             } else {
-                append("Rating unavailable")
+                append("Unverified")
             }
         }
-        holder.tvRating.text = ratingText
+        holder.tvRating.text = statusOrRatingText
 
-        if (!product.delivery.isNullOrBlank()) {
+        val detailsLine = product.delivery?.takeIf { it.isNotBlank() }
+            ?: product.bestFor?.takeIf { it.isNotBlank() }
+        if (detailsLine != null) {
             holder.tvDelivery.visibility = View.VISIBLE
-            holder.tvDelivery.text = product.delivery
+            holder.tvDelivery.text = detailsLine
         } else {
             holder.tvDelivery.visibility = View.GONE
         }
 
-        holder.btnBuy.text = "Visit Store"
+        holder.btnBuy.text = if (!product.productUrl.isNullOrBlank()) "Visit Source" else "View Details"
         holder.btnBuy.setOnClickListener {
             onVisitStoreClick(product)
         }

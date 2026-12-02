@@ -35,7 +35,7 @@
         android:layout_height="wrap_content"
         android:layout_marginTop="16dp"
         android:gravity="center"
-        android:text="ShopAssist AI is an intelligent e-commerce shopping companion built with Kotlin, Coroutines, Material Design 3, Google Gemini AI and SerpApi live product indexing."
+        android:text="ShopAssist AI is an intelligent e-commerce shopping companion built with Kotlin, Coroutines, Material Design 3 and Google Gemini AI."
         android:textColor="@color/ink_text"
         android:textSize="14sp"
         android:lineSpacingExtra="3dp" />
@@ -50,7 +50,7 @@
     <TextView
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:text="• Native Kotlin Coroutines &amp; REST Client\n• Real Google Gemini AI Shopping Consultant\n• Live SearchApi Google Shopping Price Comparison\n• SQLite Price-Drop Alert Tracker\n• Developer: Rishi Lab"
+        android:text="• Native Kotlin Coroutines &amp; REST Client\n• Google Gemini AI Shopping Consultant\n• AI Product Research &amp; Spec Comparison\n• SQLite Price-Drop Alert Tracker\n• Developer: Rishi Lab"
         android:textColor="@color/muted_text"
         android:textSize="13sp"
         android:lineSpacingExtra="4dp" />
