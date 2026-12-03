@@ -176,6 +176,15 @@ object RetailerFilterEngine {
         return String.format(Locale("en", "IN"), "₹%,d", rounded)
     }
 
+    fun formatCurrencyAmount(amount: Double, currency: String = "INR"): String {
+        val rounded = kotlin.math.round(amount).toLong()
+        return if (currency.equals("USD", ignoreCase = true)) {
+            String.format(Locale.US, "$%,d", rounded)
+        } else {
+            String.format(Locale("en", "IN"), "₹%,d", rounded)
+        }
+    }
+
     fun filterAndSortItems(
         items: List<ProductSearchResult>,
         storeFilter: String?,
@@ -191,19 +200,27 @@ object RetailerFilterEngine {
                     filtered.add(item)
                 } else {
                     val primaryOffers = sameVariantOffers(sortedOffers, item.variantKey)
-                    val prices = primaryOffers.map { it.price }
+                    val leadCurrency = primaryOffers.firstOrNull()?.currency ?: item.currency
+                    val sameCurrOffers = primaryOffers.filter { it.currency.equals(leadCurrency, ignoreCase = true) }
+                    val prices = (if (sameCurrOffers.isNotEmpty()) sameCurrOffers else primaryOffers).map { it.price }
                     val minP = prices.minOrNull()
                     val maxP = prices.maxOrNull()
                     val recomputedPrice = when {
                         minP == null -> item.price
-                        maxP == null || kotlin.math.abs(maxP - minP) < 1.0 -> formatInrAmount(minP)
-                        else -> "${formatInrAmount(minP)} – ${formatInrAmount(maxP)}"
+                        maxP == null || kotlin.math.abs(maxP - minP) < 1.0 -> formatCurrencyAmount(minP, leadCurrency)
+                        else -> "${formatCurrencyAmount(minP, leadCurrency)} – ${formatCurrencyAmount(maxP, leadCurrency)}"
                     }
                     val lead = sortedOffers.first()
+                    val recomputedStore = if (sortedOffers.size > 1) {
+                        "${lead.retailer} (${sortedOffers.size} offers)"
+                    } else {
+                        lead.retailer
+                    }
                     filtered.add(
                         item.copy(
                             retailerOffers = sortedOffers,
                             price = if (item.priceStatus == "verified_from_source") recomputedPrice else item.price,
+                            store = recomputedStore,
                             lowestVerifiedPrice = minP ?: item.lowestVerifiedPrice,
                             highestVerifiedPrice = maxP ?: item.highestVerifiedPrice,
                             productUrl = lead.productUrl ?: item.productUrl
@@ -217,15 +234,17 @@ object RetailerFilterEngine {
                 )
                 if (matchingOffers.isNotEmpty()) {
                     val primaryOffers = sameVariantOffers(matchingOffers, item.variantKey)
-                    val prices = primaryOffers.map { it.price }
+                    val lead = matchingOffers.first()
+                    val leadCurrency = primaryOffers.firstOrNull()?.currency ?: lead.currency
+                    val sameCurrOffers = primaryOffers.filter { it.currency.equals(leadCurrency, ignoreCase = true) }
+                    val prices = (if (sameCurrOffers.isNotEmpty()) sameCurrOffers else primaryOffers).map { it.price }
                     val minP = prices.minOrNull()
                     val maxP = prices.maxOrNull()
                     val priceText = when {
                         minP == null -> item.price
-                        maxP == null || kotlin.math.abs(maxP - minP) < 1.0 -> formatInrAmount(minP)
-                        else -> "${formatInrAmount(minP)} – ${formatInrAmount(maxP)}"
+                        maxP == null || kotlin.math.abs(maxP - minP) < 1.0 -> formatCurrencyAmount(minP, leadCurrency)
+                        else -> "${formatCurrencyAmount(minP, leadCurrency)} – ${formatCurrencyAmount(maxP, leadCurrency)}"
                     }
-                    val lead = matchingOffers.first()
                     val storeLabel = if (matchingOffers.size > 1) {
                         "${lead.retailer} (${matchingOffers.size} offers)"
                     } else {
@@ -244,6 +263,7 @@ object RetailerFilterEngine {
                             verificationStatus = if (hasVerified) "VERIFIED" else "PARTIALLY_VERIFIED",
                             lowestVerifiedPrice = minP,
                             highestVerifiedPrice = maxP,
+                            currency = leadCurrency,
                             variant = lead.variant.takeIf { it.isNotBlank() && it != "Standard" } ?: item.variant
                         )
                     )

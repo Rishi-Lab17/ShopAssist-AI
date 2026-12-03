@@ -884,6 +884,213 @@ class VerificationEngineTests(unittest.TestCase):
         self.assertIn(66499.0, prices)
         self.assertIn(59900.0, prices)
 
+    # 21. Audit Fix: All Stores vs per-store consistency, no search/collection URLs, exact variant & field linkage
+    def test_21_retailer_filter_derived_from_same_all_stores_dataset(self):
+        # Simulate what previously caused All Stores (2 offers) vs Amazon India (4 offers):
+        # Search/collection/blog URLs + conflicting variant colours/storage + domain-dependent mocks
+        s_amz_real = make_source(
+            "Apple iPhone 15 (128 GB) - Blue",
+            "https://www.amazon.in/dp/B0CHX2F5QT",
+            "Apple iPhone 15 Blue 128 GB ₹60,490 A16 Bionic 6.1-inch Super Retina XDR",
+            source_name="Amazon India",
+            tier="retailer",
+        )
+        s_amz_search = make_source(
+            "Amazon.in : apple 15 128gb blue",
+            "https://www.amazon.in/apple-15-128gb/s?k=apple+15+128gb",
+            "Apple iPhone 15 Blue 128 GB ₹74,990",
+            source_name="Amazon India",
+            tier="retailer",
+        )
+        s_amz_wrong_colour = make_source(
+            "Apple iPhone 15 (128 GB) - Black",
+            "https://www.amazon.in/dp/B0CHX1W1XY",
+            "Apple iPhone 15 128 GB Black ₹59,900",
+            source_name="Amazon India",
+            tier="retailer",
+        )
+        s_fk_real = make_source(
+            "Apple iPhone 15 (Blue, 128 GB)",
+            "https://www.flipkart.com/apple-iphone-15-blue-128-gb/p/itm6ac6485515ae4",
+            "Apple iPhone 15 Blue 128 GB ₹58,999 ★4.6 (2,50,100)",
+            source_name="Flipkart",
+            tier="retailer",
+        )
+        s_rel_collection = make_source(
+            "Apple Smartphones Collection",
+            "https://www.reliancedigital.in/collection/apple-smartphones",
+            "Apple iPhone 15 Blue 128 GB ₹63,990",
+            source_name="Reliance Digital",
+            tier="retailer",
+        )
+        s_rel_wrong_storage = make_source(
+            "Apple iPhone 15 256 GB Blue",
+            "https://www.reliancedigital.in/apple-iphone-15-256gb-blue/p/494267",
+            "Apple iPhone 15 256 GB Blue ₹71,900",
+            source_name="Reliance Digital",
+            tier="retailer",
+        )
+        s_boat_blog = make_source(
+            "Best iPhone Deals Blog",
+            "https://www.boat-lifestyle.com/blogs/blog/best-deals",
+            "Apple iPhone 15 Blue 128 GB ₹3,000",
+            source_name="boAt Official",
+            tier="official",
+        )
+
+        # Even if a domain-filtered call WOULD have returned 4 noisy Amazon entries,
+        # run_verified_product_research MUST derive Amazon India strictly from All Stores!
+        def domain_divergent_handler(q, max_results=6, include_domains=None, *a, **k):
+            if include_domains == ["amazon.in"]:
+                return ([s_amz_real, s_amz_search, s_amz_wrong_colour, make_source(
+                    "Amazon Search 2",
+                    "https://www.amazon.in/iphone-15/s?k=iphone+15",
+                    "Apple iPhone 15 Blue 128 GB ₹1,04,999",
+                    source_name="Amazon India",
+                    tier="retailer",
+                )], [])
+            return ([s_amz_real, s_amz_search, s_amz_wrong_colour, s_fk_real, s_rel_collection, s_rel_wrong_storage, s_boat_blog], [])
+
+        provider = MockSearchProvider(domain_divergent_handler)
+        gemini = FakeGeminiClient(response_dict={
+            "comparison_summary": "Verified Blue 128 GB offers across Amazon India and Flipkart.",
+            "products": [{
+                "brand": "Apple",
+                "model": "iPhone 15",
+                "title": "Apple iPhone 15",
+                "category": "Smartphone",
+                "fact_claims": {
+                    "brand": {"value": "Apple", "source_url": s_fk_real.url},
+                    "model": {"value": "iPhone 15", "source_url": s_fk_real.url},
+                },
+            }],
+        })
+
+        all_res, all_status = ve.run_verified_product_research(
+            "Apple iPhone 15 Blue 128 GB",
+            store_filter="All Stores",
+            provider=provider,
+            gemini_client=gemini,
+        )
+        self.assertEqual(all_status, 200)
+        all_item = all_res["items"][0]
+        all_offers = all_item["retailer_offers"]
+
+        # Only real Blue 128 GB product pages remain (Amazon /dp/ + Flipkart /p/)
+        self.assertEqual(len(all_offers), 2)
+        all_offer_tuples = {(o["retailer_id"], o["price"], o["product_url"], o["variant"]) for o in all_offers}
+        for o in all_offers:
+            self.assertNotIn("/s?", o["product_url"])
+            self.assertNotIn("/collection/", o["product_url"])
+            self.assertNotIn("/blogs/", o["product_url"])
+            self.assertEqual(o["storage"], "128 GB")
+            self.assertEqual(o["colour"], "Blue")
+            self.assertEqual(o["verification_status"], "VERIFIED")
+            self.assertTrue(o["product_url"].startswith("https://"))
+
+        # Every individual store MUST be a strict subset of All Stores (never 4 when All Stores has 2!)
+        for store in ("Amazon India", "Flipkart", "Reliance Digital", "Croma", "Vijay Sales"):
+            st_res, st_status = ve.run_verified_product_research(
+                "Apple iPhone 15 Blue 128 GB",
+                store_filter=store,
+                provider=provider,
+                gemini_client=gemini,
+            )
+            self.assertEqual(st_status, 200)
+            st_item = st_res["items"][0]
+            st_offers = st_item["retailer_offers"]
+            self.assertLessEqual(len(st_offers), len(all_offers))
+            for o in st_offers:
+                self.assertIn((o["retailer_id"], o["price"], o["product_url"], o["variant"]), all_offer_tuples)
+            if store in ("Amazon India", "Flipkart"):
+                self.assertEqual(len(st_offers), 1)
+                self.assertEqual(st_item["product_url"], st_offers[0]["product_url"])
+                self.assertEqual(st_item["numeric_price"], st_offers[0]["price"])
+                self.assertEqual(st_item["store"], store)
+            else:
+                self.assertEqual(len(st_offers), 0)
+                self.assertEqual(st_item["price_status"], "unavailable")
+                self.assertIsNone(st_item["product_url"])
+
+    # 22. Audit Fix: SQLite wipe recovery contract + unique event checked_at prevents ID=1 dismissal collision
+    def test_22_alert_local_recovery_and_duplicate_suppression_after_sqlite_wipe(self):
+        import tempfile
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp_db = Path(tmpdir) / "alerts_wipe_test.sqlite3"
+            with patch.object(backend, "DATABASE_PATH", tmp_db):
+                backend.initialize_alert_db()
+                client = backend.app.test_client()
+
+                from datetime import datetime, timezone
+                t1 = datetime(2026, 12, 3, 10, 0, 0, tzinfo=timezone.utc)
+                t2 = datetime(2026, 12, 3, 18, 0, 0, tzinfo=timezone.utc)
+
+                # Create backed-up alert
+                with patch.object(backend, "utc_now", return_value=t1):
+                    r_create = client.post("/api/price-alerts", json={
+                        "product": "Apple iPhone 15 Blue 128 GB",
+                        "target_price": 57000,
+                        "store": "Flipkart",
+                        "exact_variant": "128 GB • Blue",
+                        "current_price": 59999,
+                        "current_source": "Flipkart",
+                        "product_url": "https://www.flipkart.com/apple-iphone-15-blue-128-gb/p/itm1",
+                    }).get_json()
+                aid = r_create["alert"]["id"]
+                backup_snapshot = r_create["alert"]
+
+                # Drop creates event id=1 at t1
+                with patch.object(backend, "utc_now", return_value=t1):
+                    with patch.object(backend, "fetch_shopping_price", return_value={
+                        "price": 56499.0, "source": "Flipkart", "title": "Apple iPhone 15 (Blue, 128 GB)",
+                        "url": "https://www.flipkart.com/apple-iphone-15-blue-128-gb/p/itm1",
+                        "retrieved_at": "2026-12-03T10:00:00+00:00",
+                        "verification_status": "VERIFIED",
+                    }):
+                        chk1 = client.post(f"/api/price-alerts/{aid}/check").get_json()
+                ev1 = chk1["event"]
+                self.assertEqual(ev1["id"], 1)
+                dismiss_key_1 = f"{ev1['id']}:{ev1['checked_at']}"
+
+                # Acknowledge & dismiss event 1
+                client.post("/api/price-updates/acknowledge", json={"event_ids": [ev1["id"]], "action": "dismissed"})
+
+                # Simulate Render Free container spin-down wiping ephemeral SQLite!
+                tmp_db.unlink()
+                backend.initialize_alert_db()
+                self.assertEqual(client.get("/api/price-alerts").get_json()["alerts"], [])
+
+                # Client restores alert from local SharedPreferences backup
+                with patch.object(backend, "utc_now", return_value=t2):
+                    r_restore = client.post("/api/price-alerts", json={
+                        "product": backup_snapshot["product"],
+                        "target_price": backup_snapshot["target_price"],
+                        "store": backup_snapshot["store"],
+                        "exact_variant": backup_snapshot["exact_variant"],
+                        "current_price": 56499.0,
+                        "current_source": backup_snapshot["current_source"],
+                        "product_url": backup_snapshot["product_url"],
+                    })
+                self.assertEqual(r_restore.status_code, 201)
+                restored_id = r_restore.get_json()["alert"]["id"]
+
+                # New price change after restart starts SQLite event ID at 1 again,
+                # but with a distinct checked_at timestamp so client dismiss key does NOT collide!
+                with patch.object(backend, "utc_now", return_value=t2):
+                    with patch.object(backend, "fetch_shopping_price", return_value={
+                        "price": 54999.0, "source": "Flipkart", "title": "Apple iPhone 15 (Blue, 128 GB)",
+                        "url": "https://www.flipkart.com/apple-iphone-15-blue-128-gb/p/itm1",
+                        "retrieved_at": "2026-12-03T18:00:00+00:00",
+                        "verification_status": "VERIFIED",
+                    }):
+                        chk2 = client.post(f"/api/price-alerts/{restored_id}/check").get_json()
+                ev2 = chk2["event"]
+                self.assertEqual(ev2["id"], 1)
+                dismiss_key_2 = f"{ev2['id']}:{ev2['checked_at']}"
+                self.assertNotEqual(dismiss_key_1, dismiss_key_2)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

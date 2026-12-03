@@ -211,4 +211,55 @@ class RetailerFilterEngineTest {
         val status = CompareStatusFormatter.formatResultsStatus("iPhone 15", response, displayedCount = 0, selectedStore = "Vijay Sales")
         assertTrue(status.contains("No verified offers from Vijay Sales"))
     }
+
+    @Test
+    fun `all stores offers equals exact union of individual retailer filters and updates store label`() {
+        val base = listOf(sampleMultiStoreProduct())
+        val allItems = RetailerFilterEngine.filterAndSortItems(base, "All Stores", OfferSortOption.RETAILER_NAME)
+        assertEquals(1, allItems.size)
+        val allOffers = allItems.first().retailerOffers
+        assertEquals(5, allOffers.size)
+        assertEquals("Amazon India (5 offers)", allItems.first().store)
+
+        val stores = listOf("Amazon India", "Flipkart", "Croma", "Reliance Digital", "Vijay Sales")
+        var totalDirectFromFilters = 0
+        for (store in stores) {
+            val filtered = RetailerFilterEngine.filterAndSortItems(base, store, OfferSortOption.LOWEST_PRICE)
+            val storeOffers = filtered.flatMap { it.retailerOffers }
+            totalDirectFromFilters += storeOffers.size
+            for (o in storeOffers) {
+                assertTrue("Store offer must be subset of All Stores", allOffers.contains(o))
+            }
+        }
+        val directInAll = allOffers.count { it.directRetailer }
+        assertEquals(directInAll, totalDirectFromFilters)
+    }
+
+    @Test
+    fun `currency formatter preserves USD symbol without overwriting with INR`() {
+        val usdOffer = RetailerOffer(
+            retailer = "Amazon",
+            retailerId = "amazon",
+            model = "Apple iPhone 15",
+            variant = "128 GB",
+            variantKey = "128gb",
+            price = 799.0,
+            priceDisplay = "$799",
+            currency = "USD",
+            productUrl = "https://www.amazon.com/dp/B0CHX1",
+            verificationStatus = "VERIFIED",
+            directRetailer = true
+        )
+        val item = ProductSearchResult(
+            title = "Apple iPhone 15",
+            price = "$799",
+            store = "Amazon",
+            currency = "USD",
+            priceStatus = "verified_from_source",
+            verificationStatus = "VERIFIED",
+            retailerOffers = listOf(usdOffer)
+        )
+        val filtered = RetailerFilterEngine.filterAndSortItems(listOf(item), "All Stores", OfferSortOption.LOWEST_PRICE)
+        assertEquals("$799", filtered.first().price)
+    }
 }

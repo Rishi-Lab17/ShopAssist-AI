@@ -726,12 +726,7 @@ class MainActivity : AppCompatActivity() {
                     selectedStore,
                     selectedSortOption
                 )
-                if (filteredLocal.isNotEmpty() || RetailerFilterEngine.isAllStores(selectedStore)) {
-                    renderCompareResults(query, cachedBase, filteredLocal)
-                } else {
-                    // Store had 0 offers in cached general results: query backend with store focus
-                    performProductSearch(forceRefresh = false, preserveUnfilteredBase = true)
-                }
+                renderCompareResults(query, cachedBase, filteredLocal)
             } else if (query.isNotBlank()) {
                 performProductSearch(forceRefresh = false)
             }
@@ -753,7 +748,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun performProductSearch(forceRefresh: Boolean = false, preserveUnfilteredBase: Boolean = false) {
+    private fun performProductSearch(forceRefresh: Boolean = false) {
         val query = etCompareQuery.text.toString().trim()
         if (query.isEmpty()) {
             Toast.makeText(this, "Please enter a product name to search.", Toast.LENGTH_SHORT).show()
@@ -769,23 +764,22 @@ class MainActivity : AppCompatActivity() {
         tvCompareStatus.text = if (forceRefresh) {
             "Rechecking live sources for \"$query\"..."
         } else if (!RetailerFilterEngine.isAllStores(selectedStore)) {
-            "Searching $selectedStore offers for \"$query\"..."
+            "Verifying \"$query\" and filtering $selectedStore offers..."
         } else {
             "Verifying \"$query\" across retailer & official sources..."
         }
 
         lifecycleScope.launch {
             try {
-                val result = repository.researchProducts(query, selectedStore, refresh = forceRefresh)
+                // Always fetch the single normalized "All Stores" dataset so every retailer filter is an exact subset
+                val result = repository.researchProducts(query, "All Stores", refresh = forceRefresh)
                 if (requestGen != activeSearchGeneration) return@launch
                 result.onSuccess { res ->
-                    if (!preserveUnfilteredBase || RetailerFilterEngine.isAllStores(selectedStore)) {
-                        unfilteredResearchResponse = res
-                    }
+                    unfilteredResearchResponse = res
                     lastResearchSummary = res.comparisonSummary
                     lastResearchDisclaimer = res.disclaimer
 
-                    if (res.items.isNotEmpty() && RetailerFilterEngine.isAllStores(selectedStore)) {
+                    if (res.items.isNotEmpty()) {
                         repository.recordRecentResearch(query, res.items.first())
                         renderRecentResearch()
                     }
@@ -1191,7 +1185,7 @@ class MainActivity : AppCompatActivity() {
                     }
 
                     if (checkPendingPopup) {
-                        val unseen = res.pendingUpdates.filterNot { repository.isEventDismissedLocally(it.id) }
+                        val unseen = res.pendingUpdates.filterNot { repository.isEventDismissedLocally(it.id, it.checkedAt) }
                         if (unseen.isNotEmpty()) {
                             showUpdatesOrSummaryDialog(unseen, lastDailySummary, forceShowSummary = false)
                         }
@@ -1264,7 +1258,7 @@ class MainActivity : AppCompatActivity() {
                         rvPriceAlerts.visibility = View.VISIBLE
                     }
 
-                    val unseenUpdates = due.pendingUpdates.filterNot { repository.isEventDismissedLocally(it.id) }
+                    val unseenUpdates = due.pendingUpdates.filterNot { repository.isEventDismissedLocally(it.id, it.checkedAt) }
                     val today = due.dailySummary?.date ?: ""
                     val isNewDaySummary = today.isNotBlank() &&
                         today != repository.lastDailySummaryDate &&
@@ -1467,23 +1461,22 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        val eventIds = updates.map { it.id }
         val builder = AlertDialog.Builder(this)
             .setView(dialogView)
             .setPositiveButton("Dismiss") { _, _ ->
-                if (eventIds.isNotEmpty()) {
-                    lifecycleScope.launch { repository.acknowledgePriceUpdates(eventIds, "dismissed") }
+                if (updates.isNotEmpty()) {
+                    lifecycleScope.launch { repository.acknowledgePriceUpdateEvents(updates, "dismissed") }
                 }
             }
             .setNeutralButton("Open Alerts") { _, _ ->
-                if (eventIds.isNotEmpty()) {
-                    lifecycleScope.launch { repository.acknowledgePriceUpdates(eventIds, "dismissed") }
+                if (updates.isNotEmpty()) {
+                    lifecycleScope.launch { repository.acknowledgePriceUpdateEvents(updates, "dismissed") }
                 }
                 bottomNavigation.selectedItemId = R.id.navigation_alerts
             }
             .setOnCancelListener {
-                if (eventIds.isNotEmpty()) {
-                    lifecycleScope.launch { repository.acknowledgePriceUpdates(eventIds, "dismissed") }
+                if (updates.isNotEmpty()) {
+                    lifecycleScope.launch { repository.acknowledgePriceUpdateEvents(updates, "dismissed") }
                 }
             }
 

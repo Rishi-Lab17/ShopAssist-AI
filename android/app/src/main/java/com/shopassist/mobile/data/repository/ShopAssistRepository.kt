@@ -9,6 +9,7 @@ import com.shopassist.mobile.data.models.ChatMessage
 import com.shopassist.mobile.data.models.DueCheckResponse
 import com.shopassist.mobile.data.models.PriceAlertItem
 import com.shopassist.mobile.data.models.PriceHistoryResponse
+import com.shopassist.mobile.data.models.PriceUpdateEvent
 import com.shopassist.mobile.data.models.ProductResearchResponse
 import com.shopassist.mobile.data.models.ProductSearchResult
 import com.shopassist.mobile.data.models.RecentResearchItem
@@ -71,16 +72,33 @@ class ShopAssistRepository(context: Context) {
         get() = prefs.getStringSet(KEY_DISMISSED_EVENT_IDS, emptySet()) ?: emptySet()
         set(value) = prefs.edit().putStringSet(KEY_DISMISSED_EVENT_IDS, value).apply()
 
+    fun dismissedEventKey(id: Int, checkedAt: String?): String {
+        val ts = checkedAt?.trim().orEmpty()
+        return if (ts.isNotEmpty()) "$id:$ts" else id.toString()
+    }
+
     fun markUpdateEventsDismissedLocally(ids: List<Int>) {
         if (ids.isEmpty()) return
         val updated = dismissedUpdateEventIds.toMutableSet()
         ids.forEach { updated.add(it.toString()) }
-        // Bound stored IDs to avoid unbounded prefs growth
         val trimmed = if (updated.size > 100) updated.toList().takeLast(100).toSet() else updated
         dismissedUpdateEventIds = trimmed
     }
 
-    fun isEventDismissedLocally(id: Int): Boolean = dismissedUpdateEventIds.contains(id.toString())
+    fun markEventsDismissedLocally(events: List<PriceUpdateEvent>) {
+        if (events.isEmpty()) return
+        val updated = dismissedUpdateEventIds.toMutableSet()
+        events.forEach { updated.add(dismissedEventKey(it.id, it.checkedAt)) }
+        // Bound stored keys to avoid unbounded prefs growth
+        val trimmed = if (updated.size > 100) updated.toList().takeLast(100).toSet() else updated
+        dismissedUpdateEventIds = trimmed
+    }
+
+    fun isEventDismissedLocally(id: Int, checkedAt: String? = null): Boolean {
+        val key = dismissedEventKey(id, checkedAt)
+        if (dismissedUpdateEventIds.contains(key)) return true
+        return checkedAt.isNullOrBlank() && dismissedUpdateEventIds.contains(id.toString())
+    }
 
     fun shouldRunAutoCheckNow(nowMs: Long = System.currentTimeMillis()): Boolean {
         val cooldownMs = priceCheckFrequencyHours * 3600L * 1000L
@@ -226,6 +244,11 @@ class ShopAssistRepository(context: Context) {
     suspend fun acknowledgePriceUpdates(eventIds: List<Int>, action: String = "dismissed"): Result<Int> {
         markUpdateEventsDismissedLocally(eventIds)
         return ShopAssistApiClient.acknowledgePriceUpdates(serverUrl, eventIds, action)
+    }
+
+    suspend fun acknowledgePriceUpdateEvents(events: List<PriceUpdateEvent>, action: String = "dismissed"): Result<Int> {
+        markEventsDismissedLocally(events)
+        return ShopAssistApiClient.acknowledgePriceUpdates(serverUrl, events.map { it.id }, action)
     }
 
     suspend fun clearCaches(): Result<String> {
