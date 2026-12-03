@@ -37,9 +37,9 @@ class ApiHttpException(
 
 object ShopAssistApiClient {
 
-    // Accommodate Render Free tier initial container spin-up (30-50s cold start)
+    // Accommodate Render Free tier cold starts (30-50s) and multi-step live verification searches
     private const val CONNECT_TIMEOUT_MS = 45000
-    private const val READ_TIMEOUT_MS = 45000
+    private const val READ_TIMEOUT_MS = 75000
     private const val HEALTH_READ_TIMEOUT_MS = 45000
 
     private fun normalizeBaseUrl(baseUrl: String): String {
