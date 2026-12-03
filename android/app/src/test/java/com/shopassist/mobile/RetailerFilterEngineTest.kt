@@ -85,7 +85,7 @@ class RetailerFilterEngineTest {
         return ProductSearchResult(
             title = "Apple iPhone 15 (128 GB)",
             price = "₹54,999 – ₹61,900",
-            store = "Flipkart (+3 more)",
+            store = "Flipkart (5 offers)",
             productUrl = "https://www.flipkart.com/apple-iphone-15-black-128-gb/p/itm123",
             brand = "Apple",
             model = "iPhone 15",
@@ -123,8 +123,11 @@ class RetailerFilterEngineTest {
     fun `offer sorting orders offers by lowest price, highest price, retailer name, and recency`() {
         val base = listOf(sampleMultiStoreProduct())
 
-        val lowest = RetailerFilterEngine.filterAndSortItems(base, "All Stores", OfferSortOption.LOWEST_PRICE).first().retailerOffers
+        val allSorted = RetailerFilterEngine.filterAndSortItems(base, "All Stores", OfferSortOption.LOWEST_PRICE)
+        val lowest = allSorted.first().retailerOffers
         assertEquals(52999.0, lowest.first().price, 0.01)
+        assertTrue(allSorted.first().store.contains("(5 offers)"))
+        assertFalse(allSorted.first().store.contains("(+"))
 
         val highest = RetailerFilterEngine.filterAndSortItems(base, "All Stores", OfferSortOption.HIGHEST_PRICE).first().retailerOffers
         assertEquals(61900.0, highest.first().price, 0.01)

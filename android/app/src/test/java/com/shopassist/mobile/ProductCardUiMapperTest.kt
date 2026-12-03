@@ -27,7 +27,7 @@ class ProductCardUiMapperTest {
         val verifiedItem = ProductSearchResult(
             title = "Apple iPhone 15 (128 GB) - Black",
             price = "₹54,999 – ₹69,900",
-            store = "Flipkart (+1 more)",
+            store = "Flipkart (2 offers)",
             thumbnail = "https://example.com/iphone15.jpg",
             productUrl = "https://www.flipkart.com/apple-iphone-15-black-128-gb/p/itm123",
             rating = 4.6,
@@ -70,7 +70,7 @@ class ProductCardUiMapperTest {
 
         val ui = ProductCardUiMapper.map(verifiedItem)
 
-        assertEquals("Flipkart (+1 more)", ui.sourceBadgeText)
+        assertEquals("Flipkart (2 offers)", ui.sourceBadgeText)
         assertEquals("Verified", ui.verificationBadgeText)
         assertEquals(VerificationStyle.VERIFIED, ui.verificationStyle)
         assertEquals("Apple • iPhone 15 • Smartphone", ui.brandModelSubtitle)
@@ -211,7 +211,7 @@ class ProductCardUiMapperTest {
         val product = ProductSearchResult(
             title = "Apple iPhone 15",
             price = "₹54,999 – ₹79,900",
-            store = "Flipkart (+1 more)",
+            store = "Flipkart (2 offers)",
             brand = "Apple",
             model = "iPhone 15",
             category = "Smartphone",

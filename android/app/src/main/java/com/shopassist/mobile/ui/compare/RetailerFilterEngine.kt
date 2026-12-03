@@ -227,7 +227,7 @@ object RetailerFilterEngine {
                     }
                     val lead = matchingOffers.first()
                     val storeLabel = if (matchingOffers.size > 1) {
-                        "${lead.retailer} (+${matchingOffers.size - 1} more)"
+                        "${lead.retailer} (${matchingOffers.size} offers)"
                     } else {
                         lead.retailer
                     }

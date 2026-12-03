@@ -702,6 +702,116 @@ class VerificationEngineTests(unittest.TestCase):
                 self.assertEqual(del_resp.status_code, 200)
                 self.assertEqual(client.get("/api/price-alerts").get_json()["alerts"], [])
 
+    # 18. Tavily quota 429 automatically falls back to FlipkartCatalogProvider (and respects store filter)
+    def test_18_tavily_quota_falls_back_to_flipkart_catalog(self):
+        fake_state = {
+            "pageDataV4": {
+                "page": {
+                    "data": {
+                        "10002": [
+                            {
+                                "widget": {
+                                    "data": {
+                                        "products": [
+                                            {
+                                                "productInfo": {
+                                                    "value": {
+                                                        "titles": {
+                                                            "title": "Apple iPhone 15 (Blue, 128 GB)",
+                                                            "subtitle": "Blue, 128 GB",
+                                                        },
+                                                        "baseUrl": "/apple-iphone-15-blue-128-gb/p/itm6ac6485515ae4",
+                                                        "pricing": {
+                                                            "finalPrice": {"value": 69999},
+                                                        },
+                                                        "availability": {"displayState": "IN_STOCK"},
+                                                        "rating": {"average": 4.6, "count": 250100},
+                                                        "keySpecs": ["128 GB ROM", "15.49 cm (6.1 inch) Super Retina XDR Display", "A16 Bionic Chip"],
+                                                        "media": {"images": [{"url": "https://rukminim2.flixcart.com/image/{@width}/{@height}/iphone15.jpg?q={@quality}"}]},
+                                                    }
+                                                }
+                                            }
+                                        ]
+                                    }
+                                }
+                            }
+                        ]
+                    }
+                }
+            }
+        }
+        fake_html = f"<html><script>window.__INITIAL_STATE__ = {json.dumps(fake_state)};</script></html>"
+        fake_resp = SimpleNamespace(status_code=200, text=fake_html)
+
+        with patch.dict(os.environ, {"SEARCH_PROVIDER": "tavily_keyless", "SERPER_API_KEY": "", "TAVILY_API_KEY": ""}):
+            with patch.object(ve.TavilySearchProvider, "search", side_effect=ve.ProviderQuotaError("429 quota_exceeded")):
+                with patch.object(ve.requests, "get", return_value=fake_resp):
+                    # All Stores fallback succeeds cleanly via flipkart_catalog
+                    payload, status = ve.run_verified_product_research("Apple iPhone 15 Blue 128 GB", store_filter="All Stores")
+                    self.assertEqual(status, 200)
+                    self.assertEqual(payload["provider_used"], "flipkart_catalog")
+                    self.assertEqual(len(payload["items"]), 1)
+                    item = payload["items"][0]
+                    self.assertEqual(item["lowest_verified_price"], 69999.0)
+                    self.assertEqual(item["rating"], 4.6)
+                    self.assertIn("416", item["thumbnail"] or "")
+
+                    # Store filter "Amazon India" must NOT leak Flipkart offers even during fallback
+                    ve.clear_verification_caches()
+                    amz_payload, amz_status = ve.run_verified_product_research("Apple iPhone 15 Blue 128 GB", store_filter="Amazon India")
+                    self.assertEqual(amz_status, 200)
+                    self.assertEqual(len(amz_payload["items"][0]["retailer_offers"]), 0)
+
+                    # Alert price check also falls back seamlessly from Tavily 429
+                    alert_offer = ve.verify_price_for_alert("Apple iPhone 15 Blue 128 GB", store="Flipkart", target_price=72000)
+                    self.assertEqual(alert_offer["price"], 69999.0)
+                    self.assertEqual(alert_offer["source"], "Flipkart")
+
+    # 19. Deterministic fallback handles multi-product discovery & side-by-side comparison without Gemini
+    def test_19_deterministic_fallback_multi_product_discovery_and_comparison(self):
+        s_boat_1 = make_source(
+            "boAt Rockerz 450 with 15 Hours Playback Bluetooth Headphones",
+            "https://www.flipkart.com/boat-rockerz-450/p/itm1",
+            "boAt Rockerz 450 Bluetooth Headphones ₹1,499 ★4.2 (45000 ratings)",
+            source_name="Flipkart",
+            tier="retailer",
+            retailer_price=1499.0,
+            price_display="₹1,499",
+            rating=4.2,
+            reviews=45000,
+            is_shopping_listing=True,
+        )
+        s_boat_2 = make_source(
+            "boAt Nirvana 751 ANC Hybrid Active Noise Cancelling Headphones",
+            "https://www.amazon.in/dp/boat-nirvana-751",
+            "boAt Nirvana 751 ANC Bluetooth Headphones ₹2,799 ★4.1 (8200 ratings)",
+            source_name="Amazon India",
+            tier="retailer",
+            retailer_price=2799.0,
+            price_display="₹2,799",
+            rating=4.1,
+            reviews=8200,
+            is_shopping_listing=True,
+        )
+        p_disc = MockSearchProvider(lambda q, *a, **k: ([s_boat_1, s_boat_2], []))
+        disc_res, disc_status = ve.run_verified_product_research("boAt headphones under ₹3,000", provider=p_disc, gemini_client=None)
+        self.assertEqual(disc_status, 200)
+        self.assertEqual(disc_res["query_type"], "product_discovery")
+        self.assertGreaterEqual(len(disc_res["items"]), 2)
+        self.assertNotEqual(disc_res["items"][0]["title"], disc_res["items"][1]["title"])
+
+        # Side-by-side comparison without Gemini produces 2 distinct product items
+        def cmp_handler(q, *a, **k):
+            if "iphone" in q.lower():
+                return ([make_source("Apple iPhone 15 (128 GB)", "https://www.flipkart.com/iphone-15", "Apple iPhone 15 ₹59,999", retailer_price=59999.0, price_display="₹59,999", is_shopping_listing=True)], [])
+            return ([make_source("Samsung Galaxy S24 (256 GB)", "https://www.flipkart.com/s24", "Samsung Galaxy S24 ₹55,999", retailer_price=55999.0, price_display="₹55,999", is_shopping_listing=True)], [])
+
+        p_cmp = MockSearchProvider(cmp_handler)
+        cmp_res, cmp_status = ve.run_verified_product_research("Compare Apple iPhone 15 vs Samsung Galaxy S24", provider=p_cmp, gemini_client=None)
+        self.assertEqual(cmp_status, 200)
+        self.assertEqual(cmp_res["query_type"], "product_comparison")
+        self.assertEqual(len(cmp_res["items"]), 2)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -839,6 +839,181 @@ class WikimediaReferenceProvider(BaseSearchProvider):
         return results, images
 
 
+class FlipkartCatalogProvider(BaseSearchProvider):
+    """Keyless public Flipkart SSR catalog fallback used automatically if primary keyless search is IP rate-limited."""
+
+    name = "flipkart_catalog"
+    supports_shopping = False
+
+    _QUERY_NOISE_RE = re.compile(
+        r"\b(?:price\s+in\s+india|price\s+india|specifications|official\s+release\s+specs\s+price|flipkart)\b",
+        re.IGNORECASE,
+    )
+
+    def search(
+        self,
+        query: str,
+        max_results: int = 6,
+        include_domains: list[str] | None = None,
+        include_images: bool = True,
+        gl: str = "in",
+    ) -> tuple[list[RawSourceResult], list[str]]:
+        if include_domains:
+            norm_domains = {d.lower().lstrip("www.") for d in include_domains}
+            if "flipkart.com" not in norm_domains:
+                return [], []
+
+        clean_q = self._QUERY_NOISE_RE.sub(" ", query or "")
+        clean_q = re.sub(r"\s+", " ", clean_q).strip()
+        if not clean_q:
+            return [], []
+
+        headers = {
+            "User-Agent": (
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+            ),
+            "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+            "Accept-Language": "en-IN,en;q=0.9",
+        }
+        try:
+            resp = requests.get(
+                "https://www.flipkart.com/search",
+                params={"q": clean_q},
+                headers=headers,
+                timeout=MAX_HTTP_TIMEOUT_SECONDS,
+            )
+        except requests.Timeout as exc:
+            raise ProviderTimeoutError("Flipkart catalog fallback timed out.") from exc
+        except requests.RequestException as exc:
+            raise ProviderNetworkError(f"Flipkart catalog fallback error: {exc}") from exc
+
+        if resp.status_code in (403, 429):
+            raise ProviderQuotaError(f"Flipkart catalog fallback rate-limited (HTTP {resp.status_code}).")
+        if resp.status_code >= 500:
+            raise ProviderNetworkError(f"Flipkart catalog unavailable (HTTP {resp.status_code}).")
+        if resp.status_code >= 400:
+            return [], []
+
+        m = re.search(r"window\.__INITIAL_STATE__\s*=\s*(\{.*?\});\s*</script>", resp.text, re.S)
+        if not m:
+            return [], []
+
+        try:
+            state_data = json.loads(m.group(1))
+        except Exception:
+            return [], []
+
+        retrieved_at = utc_now_iso()
+        extracted: list[tuple[int, RawSourceResult]] = []
+        images: list[str] = []
+        seen_urls: set[str] = set()
+
+        def walk(node: Any) -> None:
+            if isinstance(node, dict):
+                if "titles" in node and "pricing" in node and "baseUrl" in node:
+                    titles = node.get("titles") or {}
+                    raw_title = str(titles.get("title") or "").strip()
+                    subtitle = str(titles.get("subtitle") or "").strip()
+                    if raw_title and subtitle and subtitle.split(",")[0].strip().lower() not in raw_title.lower():
+                        title = f"{raw_title} ({subtitle})"
+                    else:
+                        title = raw_title
+                    base_url = str(node.get("baseUrl") or "").strip()
+                    full_url = ("https://www.flipkart.com" + base_url) if base_url.startswith("/") else base_url
+                    full_url = full_url.split("&")[0]
+                    if not title or not full_url or full_url in seen_urls or not is_safe_public_url(full_url):
+                        return
+
+                    pricing = node.get("pricing") or {}
+                    price_val = (pricing.get("finalPrice") or {}).get("value")
+                    if not price_val:
+                        for p_entry in (pricing.get("prices") or []):
+                            if isinstance(p_entry, dict) and not p_entry.get("strikeOff") and p_entry.get("value"):
+                                price_val = p_entry.get("value")
+                                break
+                    try:
+                        numeric_price = float(price_val) if price_val is not None else None
+                    except (TypeError, ValueError):
+                        numeric_price = None
+
+                    avail_state = str((node.get("availability") or {}).get("displayState") or "IN_STOCK").upper()
+                    in_stock = avail_state != "OUT_OF_STOCK"
+
+                    rating_obj = node.get("rating") or {}
+                    try:
+                        rating_val = float(rating_obj.get("average")) if rating_obj.get("average") else None
+                    except (TypeError, ValueError):
+                        rating_val = None
+                    if rating_val is not None and rating_val <= 0:
+                        rating_val = None
+                    try:
+                        review_count = int(rating_obj.get("count")) if rating_obj.get("count") else None
+                    except (TypeError, ValueError):
+                        review_count = None
+
+                    specs = [str(s).strip() for s in (node.get("keySpecs") or []) if str(s).strip()][:5]
+                    img_url = None
+                    media_imgs = (node.get("media") or {}).get("images") or []
+                    if include_images and media_imgs and isinstance(media_imgs[0], dict):
+                        raw_img = str(media_imgs[0].get("url") or "").strip()
+                        if raw_img:
+                            raw_img = (
+                                raw_img.replace("http://", "https://")
+                                .replace("{@width}", "416")
+                                .replace("{@height}", "416")
+                                .replace("{@quality}", "70")
+                            )
+                            if is_safe_public_url(raw_img):
+                                img_url = raw_img
+                                if raw_img not in images:
+                                    images.append(raw_img)
+
+                    parts = [sanitize_untrusted_text(title, 200)]
+                    if numeric_price and numeric_price > 0:
+                        parts.append(f"Price: {format_price(numeric_price, 'INR')} on Flipkart")
+                    if rating_val:
+                        r_txt = f"Rating: {rating_val:.1f}/5"
+                        if review_count:
+                            r_txt += f" ({review_count} ratings)"
+                        parts.append(r_txt)
+                    parts.append("In stock" if in_stock else "Currently out of stock")
+                    if specs:
+                        parts.append("Specs: " + "; ".join(specs))
+
+                    seen_urls.add(full_url)
+                    extracted.append((
+                        0 if in_stock else 1,
+                        RawSourceResult(
+                            title=sanitize_untrusted_text(title, 240),
+                            url=full_url,
+                            snippet=sanitize_untrusted_text(". ".join(parts), 1400),
+                            source_name="Flipkart",
+                            source_tier="retailer",
+                            retrieved_at=retrieved_at,
+                            provider=self.name,
+                            image_url=img_url,
+                            is_shopping_listing=bool(in_stock and numeric_price and numeric_price > 0),
+                            retailer_price=numeric_price if in_stock else None,
+                            price_display=format_price(numeric_price, "INR") if (in_stock and numeric_price) else None,
+                            currency="INR",
+                            rating=rating_val,
+                            reviews=review_count,
+                        ),
+                    ))
+                    return
+                for v in node.values():
+                    walk(v)
+            elif isinstance(node, list):
+                for v in node:
+                    walk(v)
+
+        walk(state_data)
+        extracted.sort(key=lambda pair: pair[0])
+        results = [item for _, item in extracted[: max(1, min(10, max_results))]]
+        return results, images
+
+
 def select_search_provider() -> BaseSearchProvider:
     """Select active search provider based on SEARCH_PROVIDER and configured keys."""
     mode = (os.getenv("SEARCH_PROVIDER", "auto") or "auto").strip().lower()
@@ -854,6 +1029,8 @@ def select_search_provider() -> BaseSearchProvider:
         return BraveSearchProvider(brave_key)
     if mode == "tavily_keyless":
         return TavilySearchProvider(keyless=True)
+    if mode == "flipkart_catalog":
+        return FlipkartCatalogProvider()
     if mode == "wikimedia":
         return WikimediaReferenceProvider()
 
@@ -1886,12 +2063,11 @@ def _parse_gemini_json(raw_text: str) -> dict[str, Any]:
     return data
 
 
-def _extract_deterministic_fallback_claims(
+def _extract_single_fallback_product(
     target_query: str,
     sources: list[RawSourceResult],
-    offers: list[dict[str, Any]],
+    category_hint: str | None = None,
 ) -> dict[str, Any]:
-    """Fallback evidence extraction when Gemini is unavailable or rate-limited, using only retrieved snippets."""
     brand = None
     lower_q = target_query.lower()
     for bk, bv in KNOWN_BRANDS.items():
@@ -1909,10 +2085,11 @@ def _extract_deterministic_fallback_claims(
         fact_claims["brand"] = {"value": brand, "source_url": top_src.url, "conflicting": False}
     if model and top_src:
         fact_claims["model"] = {"value": model, "source_url": top_src.url, "conflicting": False}
+    if category_hint and top_src:
+        fact_claims["category"] = {"value": category_hint, "source_url": top_src.url, "conflicting": False}
 
     for src in sources[:4]:
         snip = src.snippet
-        # Extract factual spec sentences conservatively
         if "display" not in fact_claims:
             m_disp = re.search(r"(\d\.\d[\"-]?\s*(?:inch|″)?[^.;\n]{0,40}(?:OLED|AMOLED|Super Retina|LCD)[^.;\n]{0,20})", snip, re.IGNORECASE)
             if m_disp:
@@ -1932,7 +2109,7 @@ def _extract_deterministic_fallback_claims(
                 fact_claims["camera"] = {"value": val, "source_url": src.url, "conflicting": False}
                 specs.append(f"Camera: {val}")
         if "battery" not in fact_claims:
-            m_bat = re.search(r"(\d{3,4}\s*mAh|\d{2}\s*hours?\s*(?:with\s*ANC|playback|battery))", snip, re.IGNORECASE)
+            m_bat = re.search(r"(\d{3,4}\s*mAh|\d{2,3}\s*(?:H|hrs?|hours?)\s*(?:with\s*ANC|playback|battery)?)", snip, re.IGNORECASE)
             if m_bat:
                 val = m_bat.group(1).strip()
                 fact_claims["battery"] = {"value": val, "source_url": src.url, "conflicting": False}
@@ -1944,27 +2121,76 @@ def _extract_deterministic_fallback_claims(
                 specs.append(f"Storage: {st}")
 
     return {
+        "brand": brand,
+        "model": model,
+        "title": target_query,
+        "category": category_hint,
+        "specs": specs[:4],
+        "pros": [],
+        "cons": [],
+        "best_for": None,
+        "estimated_price_range": None,
+        "estimate_basis": None,
+        "estimate_reference_date": None,
+        "fact_claims": fact_claims,
+    }
+
+
+def _extract_deterministic_fallback_claims(
+    target_query: str,
+    sources: list[RawSourceResult],
+    offers: list[dict[str, Any]],
+    query_type: str = "product_research",
+    bundles: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Fallback evidence extraction when Gemini is unavailable or rate-limited, using only retrieved snippets."""
+    products: list[dict[str, Any]] = []
+
+    if query_type == "product_comparison" and bundles and len(bundles) > 1:
+        for b in bundles[:4]:
+            b_q = str(b.get("target_query") or target_query)
+            b_srcs = b.get("sources") or []
+            if b_srcs:
+                products.append(_extract_single_fallback_product(b_q, b_srcs))
+    elif query_type == "product_discovery" and (offers or sources):
+        seen_titles: set[str] = set()
+        candidates: list[tuple[str, list[RawSourceResult]]] = []
+        src_by_url = {s.url: s for s in sources}
+        for o in offers:
+            o_title = str(o.get("product_title") or o.get("model") or "").strip()
+            if not o_title:
+                continue
+            # Shorten overly verbose retail titles at comma/with/pipe while keeping model name intact
+            short_title = re.split(r"\s*(?:,|with|w/|;|\|)\s*", o_title, maxsplit=1, flags=re.IGNORECASE)[0].strip()
+            short_title = re.sub(r"\s*\([^)]*$", "", short_title).strip()
+            norm_key = re.sub(r"[^a-z0-9]+", "", short_title.lower())[:32]
+            if not norm_key or norm_key in seen_titles:
+                continue
+            seen_titles.add(norm_key)
+            matched_src = src_by_url.get(str(o.get("source_url") or ""))
+            candidates.append((short_title[:120], [matched_src] if matched_src else sources[:2]))
+            if len(candidates) >= 5:
+                break
+        if not candidates:
+            for s in sources[:5]:
+                short_title = re.split(r"\s*[|\-–]\s*", s.title)[0].strip()
+                norm_key = re.sub(r"[^a-z0-9]+", "", short_title.lower())[:32]
+                if short_title and norm_key not in seen_titles:
+                    seen_titles.add(norm_key)
+                    candidates.append((short_title[:120], [s]))
+        for cand_title, cand_srcs in candidates:
+            products.append(_extract_single_fallback_product(cand_title, cand_srcs))
+
+    if not products:
+        products.append(_extract_single_fallback_product(target_query, sources))
+
+    return {
         "comparison_summary": (
             f"Retrieved {len(sources)} source(s) and {len(offers)} retailer offer(s) for {target_query}."
             if sources
             else f"No verified web sources could be retrieved for {target_query}."
         ),
-        "products": [
-            {
-                "brand": brand,
-                "model": model,
-                "title": target_query,
-                "category": None,
-                "specs": specs[:4],
-                "pros": [],
-                "cons": [],
-                "best_for": None,
-                "estimated_price_range": None,
-                "estimate_basis": None,
-                "estimate_reference_date": None,
-                "fact_claims": fact_claims,
-            }
-        ],
+        "products": products,
     }
 
 
@@ -2166,7 +2392,13 @@ def _synthesize_with_gemini(
         return _extract_deterministic_fallback_claims(query, [], [])
 
     if gemini_client is None:
-        return _extract_deterministic_fallback_claims(query, all_sources, all_offers)
+        return _extract_deterministic_fallback_claims(
+            query,
+            all_sources,
+            all_offers,
+            query_type=intent["query_type"],
+            bundles=bundles,
+        )
 
     evidence_payload = []
     for s in all_sources[:10]:
@@ -2225,7 +2457,13 @@ def _synthesize_with_gemini(
             if idx + 1 >= len(models_to_try):
                 break
 
-    return _extract_deterministic_fallback_claims(query, all_sources, all_offers)
+    return _extract_deterministic_fallback_claims(
+        query,
+        all_sources,
+        all_offers,
+        query_type=intent["query_type"],
+        bundles=bundles,
+    )
 
 
 def run_verified_product_research(
@@ -2252,23 +2490,30 @@ def run_verified_product_research(
             "message": "Search query too long (max 200 characters).",
         }, 400
 
-    active_provider = provider or select_search_provider()
+    explicit_provider = provider
+    active_provider = explicit_provider or select_search_provider()
     intent = parse_query_intent(clean_query)
     is_discovery = intent["query_type"] == "product_discovery"
 
-    # Step 1: Retrieve & filter real web sources
+    def _collect_bundles(prov: BaseSearchProvider) -> list[dict[str, Any]]:
+        collected: list[dict[str, Any]] = []
+        for target in intent["targets"][:2]:
+            collected.append(
+                _retrieve_evidence_for_target(
+                    provider=prov,
+                    target_query=target,
+                    store_filter=store_filter,
+                    is_discovery=is_discovery,
+                    max_budget_inr=intent["max_budget_inr"],
+                    refresh=refresh,
+                )
+            )
+        return collected
+
+    # Step 1: Retrieve & filter real web sources (with automatic keyless fallback when primary IP-limited)
     bundles: list[dict[str, Any]] = []
     try:
-        for target in intent["targets"][:2]:
-            bundle = _retrieve_evidence_for_target(
-                provider=active_provider,
-                target_query=target,
-                store_filter=store_filter,
-                is_discovery=is_discovery,
-                max_budget_inr=intent["max_budget_inr"],
-                refresh=refresh,
-            )
-            bundles.append(bundle)
+        bundles = _collect_bundles(active_provider)
     except ProviderAuthError as exc:
         return {
             "configured": False,
@@ -2276,27 +2521,40 @@ def run_verified_product_research(
             "error_code": "invalid_api_key",
             "message": str(exc),
         }, 502
-    except ProviderQuotaError as exc:
-        return {
-            "configured": True,
-            "status": "error",
-            "error_code": "quota_exceeded",
-            "message": str(exc),
-        }, 429
-    except ProviderTimeoutError as exc:
-        return {
-            "configured": True,
-            "status": "error",
-            "error_code": "provider_timeout",
-            "message": str(exc),
-        }, 504
-    except (ProviderNetworkError, SearchProviderError) as exc:
-        return {
-            "configured": True,
-            "status": "error",
-            "error_code": "network_error",
-            "message": str(exc),
-        }, 503
+    except (ProviderQuotaError, ProviderTimeoutError, ProviderNetworkError, SearchProviderError) as primary_exc:
+        fallback_succeeded = False
+        if explicit_provider is None and active_provider.name == "tavily_keyless":
+            for fallback_prov in (FlipkartCatalogProvider(), WikimediaReferenceProvider()):
+                if fallback_prov.name == "wikimedia" and is_discovery:
+                    continue
+                try:
+                    bundles = _collect_bundles(fallback_prov)
+                    active_provider = fallback_prov
+                    fallback_succeeded = True
+                    break
+                except SearchProviderError:
+                    continue
+        if not fallback_succeeded:
+            if isinstance(primary_exc, ProviderQuotaError):
+                return {
+                    "configured": True,
+                    "status": "error",
+                    "error_code": "quota_exceeded",
+                    "message": str(primary_exc),
+                }, 429
+            if isinstance(primary_exc, ProviderTimeoutError):
+                return {
+                    "configured": True,
+                    "status": "error",
+                    "error_code": "provider_timeout",
+                    "message": str(primary_exc),
+                }, 504
+            return {
+                "configured": True,
+                "status": "error",
+                "error_code": "network_error",
+                "message": str(primary_exc),
+            }, 503
 
     combined_hash = hashlib.sha256(
         "|".join(b["evidence_hash"] for b in bundles).encode("utf-8")
@@ -2350,7 +2608,13 @@ def run_verified_product_research(
     # Step 3: Build verified product items
     synth_products = synthesis.get("products") if isinstance(synthesis.get("products"), list) else []
     if not synth_products:
-        synth_products = _extract_deterministic_fallback_claims(clean_query, all_sources, []).get("products", [])
+        synth_products = _extract_deterministic_fallback_claims(
+            clean_query,
+            all_sources,
+            [o for b in bundles for o in b["offers"]],
+            query_type=intent["query_type"],
+            bundles=bundles,
+        ).get("products", [])
 
     target_retailer_id = store_filter_to_retailer_id(store_filter)
     query_variant = intent.get("variant") or extract_variant_attributes(clean_query)
@@ -2367,14 +2631,29 @@ def run_verified_product_research(
 
         if is_discovery and b_sources:
             prod_title_hint = str(prod_claim.get("title") or clean_query)
+            claim_urls = {
+                str(fc.get("source_url") or "")
+                for fc in (prod_claim.get("fact_claims") or {}).values()
+                if isinstance(fc, dict) and fc.get("source_url")
+            }
+            matched_item_sources = [
+                s for s in b_sources
+                if evaluate_candidate_match(
+                    prod_title_hint,
+                    s.title,
+                    s.snippet,
+                    s.url,
+                    max_budget_inr=intent["max_budget_inr"],
+                    is_discovery=False,
+                )[0]
+            ]
+            if not matched_item_sources and claim_urls:
+                matched_item_sources = [s for s in b_sources if s.url in claim_urls]
             prod_offers, prod_meta = extract_retailer_offers(
                 target_query=prod_title_hint,
-                sources=[
-                    s for s in b_sources
-                    if evaluate_candidate_match(prod_title_hint, s.title, s.snippet, s.url, max_budget_inr=intent["max_budget_inr"], is_discovery=True)[0]
-                ] or b_sources,
+                sources=matched_item_sources,
                 max_budget_inr=intent["max_budget_inr"],
-                is_discovery=True,
+                is_discovery=False,
             )
         else:
             prod_offers = list(bundle["offers"])
@@ -2691,14 +2970,27 @@ def verify_price_for_alert(
         if exact_variant.lower() not in query_with_variant.lower():
             query_with_variant = f"{query_with_variant} {exact_variant}"
     norm_query = normalize_product_name(query_with_variant)
-    bundle = _retrieve_evidence_for_target(
-        provider=active_provider,
-        target_query=norm_query,
-        store_filter=store,
-        is_discovery=False,
-        max_budget_inr=None,
-        refresh=True,
-    )
+    try:
+        bundle = _retrieve_evidence_for_target(
+            provider=active_provider,
+            target_query=norm_query,
+            store_filter=store,
+            is_discovery=False,
+            max_budget_inr=None,
+            refresh=True,
+        )
+    except (ProviderQuotaError, ProviderTimeoutError, ProviderNetworkError, SearchProviderError):
+        if provider is None and active_provider.name == "tavily_keyless":
+            bundle = _retrieve_evidence_for_target(
+                provider=FlipkartCatalogProvider(),
+                target_query=norm_query,
+                store_filter=store,
+                is_discovery=False,
+                max_budget_inr=None,
+                refresh=True,
+            )
+        else:
+            raise
     offers = [o for o in bundle["offers"] if o["currency"] == "INR"]
     if not offers:
         raise LookupError(f"No verified INR retailer price found for '{product}' ({store}).")
