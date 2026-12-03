@@ -14,6 +14,8 @@ enum class OfferSortOption(val label: String) {
 
 object RetailerFilterEngine {
 
+    const val UNAVAILABLE_PRICE_MESSAGE = "Live retailer prices could not be verified."
+
     private val STORE_TO_CANONICAL_ID = mapOf(
         "amazon india" to "amazon_india",
         "amazon.in" to "amazon_india",
@@ -114,6 +116,7 @@ object RetailerFilterEngine {
         if (!offer.directRetailer) return false
         val rawId = offer.retailerId.trim().lowercase(Locale.US)
         if (rawId.startsWith("reported_")) return false
+        if (offer.sourceType.equals("tier3_comparison", ignoreCase = true)) return false
 
         val targetId = storeFilterToRetailerId(storeFilter) ?: return true
         val offerId = rawId.ifEmpty { inferRetailerId(offer.retailer, offer.productUrl) }
@@ -127,11 +130,26 @@ object RetailerFilterEngine {
         return false
     }
 
+    fun isOfferVerifiedAndComparable(offer: RetailerOffer): Boolean {
+        if (!offer.directRetailer) return false
+        if (offer.sourceType.equals("tier3_comparison", ignoreCase = true) ||
+            offer.sourceType.equals("search_snippet", ignoreCase = true) ||
+            offer.sourceType.equals("ai_estimate", ignoreCase = true)
+        ) {
+            return false
+        }
+        if (!offer.verificationStatus.equals("VERIFIED", ignoreCase = true)) return false
+        if (!offer.inStock) return false
+        if (offer.freshnessStatus.equals("stale", ignoreCase = true)) return false
+        if (offer.price <= 0.0) return false
+        return true
+    }
+
     fun splitVerifiedAndPartialOffers(offers: List<RetailerOffer>): Pair<List<RetailerOffer>, List<RetailerOffer>> {
         val verified = ArrayList<RetailerOffer>()
         val partial = ArrayList<RetailerOffer>()
         for (offer in offers) {
-            if (offer.directRetailer && offer.verificationStatus.equals("VERIFIED", ignoreCase = true)) {
+            if (isOfferVerifiedAndComparable(offer)) {
                 verified.add(offer)
             } else {
                 partial.add(offer)
@@ -199,33 +217,61 @@ object RetailerFilterEngine {
                 if (sortedOffers.isEmpty()) {
                     filtered.add(item)
                 } else {
-                    val primaryOffers = sameVariantOffers(sortedOffers, item.variantKey)
-                    val leadCurrency = primaryOffers.firstOrNull()?.currency ?: item.currency
-                    val sameCurrOffers = primaryOffers.filter { it.currency.equals(leadCurrency, ignoreCase = true) }
-                    val prices = (if (sameCurrOffers.isNotEmpty()) sameCurrOffers else primaryOffers).map { it.price }
-                    val minP = prices.minOrNull()
-                    val maxP = prices.maxOrNull()
-                    val recomputedPrice = when {
-                        minP == null -> item.price
-                        maxP == null || kotlin.math.abs(maxP - minP) < 1.0 -> formatCurrencyAmount(minP, leadCurrency)
-                        else -> "${formatCurrencyAmount(minP, leadCurrency)} – ${formatCurrencyAmount(maxP, leadCurrency)}"
-                    }
-                    val lead = sortedOffers.first()
-                    val recomputedStore = if (sortedOffers.size > 1) {
-                        "${lead.retailer} (${sortedOffers.size} offers)"
-                    } else {
-                        lead.retailer
-                    }
-                    filtered.add(
-                        item.copy(
-                            retailerOffers = sortedOffers,
-                            price = if (item.priceStatus == "verified_from_source") recomputedPrice else item.price,
-                            store = recomputedStore,
-                            lowestVerifiedPrice = minP ?: item.lowestVerifiedPrice,
-                            highestVerifiedPrice = maxP ?: item.highestVerifiedPrice,
-                            productUrl = lead.productUrl ?: item.productUrl
+                    val verifiedOnly = sortedOffers.filter { isOfferVerifiedAndComparable(it) }
+                    if (verifiedOnly.isNotEmpty()) {
+                        val primaryOffers = sameVariantOffers(verifiedOnly, item.variantKey)
+                        val leadCurrency = primaryOffers.firstOrNull()?.currency ?: item.currency
+                        val sameCurrOffers = primaryOffers.filter { it.currency.equals(leadCurrency, ignoreCase = true) }
+                        val finalPrimary = if (sameCurrOffers.isNotEmpty()) sameCurrOffers else primaryOffers
+                        val prices = finalPrimary.map { it.price }
+                        val minP = prices.minOrNull()
+                        val maxP = prices.maxOrNull()
+                        val recomputedPrice = when {
+                            minP == null -> UNAVAILABLE_PRICE_MESSAGE
+                            maxP == null || kotlin.math.abs(maxP - minP) < 1.0 -> formatCurrencyAmount(minP, leadCurrency)
+                            else -> "${formatCurrencyAmount(minP, leadCurrency)} – ${formatCurrencyAmount(maxP, leadCurrency)}"
+                        }
+                        val lead = finalPrimary.first()
+                        val recomputedStore = if (sortedOffers.size > 1) {
+                            "${lead.retailer} (${sortedOffers.size} offers)"
+                        } else {
+                            lead.retailer
+                        }
+                        filtered.add(
+                            item.copy(
+                                retailerOffers = sortedOffers,
+                                price = recomputedPrice,
+                                priceStatus = "verified_from_source",
+                                verificationStatus = if (item.verificationStatus.equals("CONFLICTING", ignoreCase = true)) "CONFLICTING" else "VERIFIED",
+                                store = recomputedStore,
+                                lowestVerifiedPrice = minP,
+                                highestVerifiedPrice = maxP,
+                                productUrl = lead.productUrl ?: item.productUrl,
+                                sellerName = lead.sellerName ?: item.sellerName,
+                                availability = lead.availability ?: item.availability,
+                                conditionalDiscounts = if (lead.conditionalDiscounts.isNotEmpty()) lead.conditionalDiscounts else item.conditionalDiscounts,
+                                freshnessStatus = lead.freshnessStatus ?: item.freshnessStatus
+                            )
                         )
-                    )
+                    } else {
+                        // Only unverified / out-of-stock / stale offers remain -> honest unavailable price
+                        val isNotAnnounced = item.price.equals("Price not officially announced", ignoreCase = true)
+                        filtered.add(
+                            item.copy(
+                                retailerOffers = sortedOffers,
+                                price = if (isNotAnnounced) item.price else UNAVAILABLE_PRICE_MESSAGE,
+                                priceStatus = "unavailable",
+                                verificationStatus = if (sortedOffers.any { it.verificationStatus.equals("PARTIALLY_VERIFIED", ignoreCase = true) }) {
+                                    "PARTIALLY_VERIFIED"
+                                } else {
+                                    "UNAVAILABLE"
+                                },
+                                lowestVerifiedPrice = null,
+                                highestVerifiedPrice = null,
+                                productUrl = null
+                            )
+                        )
+                    }
                 }
             } else {
                 val matchingOffers = sortOffers(
@@ -233,46 +279,78 @@ object RetailerFilterEngine {
                     sortOption
                 )
                 if (matchingOffers.isNotEmpty()) {
-                    val primaryOffers = sameVariantOffers(matchingOffers, item.variantKey)
-                    val lead = matchingOffers.first()
-                    val leadCurrency = primaryOffers.firstOrNull()?.currency ?: lead.currency
-                    val sameCurrOffers = primaryOffers.filter { it.currency.equals(leadCurrency, ignoreCase = true) }
-                    val prices = (if (sameCurrOffers.isNotEmpty()) sameCurrOffers else primaryOffers).map { it.price }
-                    val minP = prices.minOrNull()
-                    val maxP = prices.maxOrNull()
-                    val priceText = when {
-                        minP == null -> item.price
-                        maxP == null || kotlin.math.abs(maxP - minP) < 1.0 -> formatCurrencyAmount(minP, leadCurrency)
-                        else -> "${formatCurrencyAmount(minP, leadCurrency)} – ${formatCurrencyAmount(maxP, leadCurrency)}"
-                    }
-                    val storeLabel = if (matchingOffers.size > 1) {
-                        "${lead.retailer} (${matchingOffers.size} offers)"
-                    } else {
-                        lead.retailer
-                    }
-                    val hasVerified = matchingOffers.any {
-                        it.verificationStatus.equals("VERIFIED", ignoreCase = true)
-                    }
-                    filtered.add(
-                        item.copy(
-                            price = priceText,
-                            store = storeLabel,
-                            productUrl = lead.productUrl ?: item.productUrl,
-                            retailerOffers = matchingOffers,
-                            priceStatus = "verified_from_source",
-                            verificationStatus = if (hasVerified) "VERIFIED" else "PARTIALLY_VERIFIED",
-                            lowestVerifiedPrice = minP,
-                            highestVerifiedPrice = maxP,
-                            currency = leadCurrency,
-                            variant = lead.variant.takeIf { it.isNotBlank() && it != "Standard" } ?: item.variant
+                    val verifiedMatching = matchingOffers.filter { isOfferVerifiedAndComparable(it) }
+                    if (verifiedMatching.isNotEmpty()) {
+                        val primaryOffers = sameVariantOffers(verifiedMatching, item.variantKey)
+                        val lead = primaryOffers.first()
+                        val leadCurrency = lead.currency
+                        val sameCurrOffers = primaryOffers.filter { it.currency.equals(leadCurrency, ignoreCase = true) }
+                        val finalPrimary = if (sameCurrOffers.isNotEmpty()) sameCurrOffers else primaryOffers
+                        val prices = finalPrimary.map { it.price }
+                        val minP = prices.minOrNull()
+                        val maxP = prices.maxOrNull()
+                        val priceText = when {
+                            minP == null -> UNAVAILABLE_PRICE_MESSAGE
+                            maxP == null || kotlin.math.abs(maxP - minP) < 1.0 -> formatCurrencyAmount(minP, leadCurrency)
+                            else -> "${formatCurrencyAmount(minP, leadCurrency)} – ${formatCurrencyAmount(maxP, leadCurrency)}"
+                        }
+                        val storeLabel = if (matchingOffers.size > 1) {
+                            "${lead.retailer} (${matchingOffers.size} offers)"
+                        } else {
+                            lead.retailer
+                        }
+                        filtered.add(
+                            item.copy(
+                                price = priceText,
+                                store = storeLabel,
+                                productUrl = lead.productUrl,
+                                retailerOffers = matchingOffers,
+                                thirdPartyOffers = emptyList(),
+                                priceStatus = "verified_from_source",
+                                verificationStatus = "VERIFIED",
+                                lowestVerifiedPrice = minP,
+                                highestVerifiedPrice = maxP,
+                                currency = leadCurrency,
+                                variant = lead.variant.takeIf { it.isNotBlank() && it != "Standard" } ?: item.variant,
+                                sellerName = lead.sellerName,
+                                availability = lead.availability,
+                                conditionalDiscounts = lead.conditionalDiscounts,
+                                freshnessStatus = lead.freshnessStatus
+                            )
                         )
-                    )
+                    } else {
+                        val lead = matchingOffers.first()
+                        val storeLabel = if (matchingOffers.size > 1) {
+                            "${lead.retailer} (${matchingOffers.size} offers)"
+                        } else {
+                            lead.retailer
+                        }
+                        filtered.add(
+                            item.copy(
+                                price = UNAVAILABLE_PRICE_MESSAGE,
+                                store = storeLabel,
+                                productUrl = null,
+                                retailerOffers = matchingOffers,
+                                thirdPartyOffers = emptyList(),
+                                priceStatus = "unavailable",
+                                verificationStatus = if (matchingOffers.any { it.verificationStatus.equals("PARTIALLY_VERIFIED", ignoreCase = true) }) {
+                                    "PARTIALLY_VERIFIED"
+                                } else {
+                                    "UNAVAILABLE"
+                                },
+                                lowestVerifiedPrice = null,
+                                highestVerifiedPrice = null,
+                                estimateReasonUnverified = lead.unavailableReason ?: "No verified live in-stock offer from ${lead.retailer}.",
+                                availability = lead.availability
+                            )
+                        )
+                    }
                 } else if (item.retailerOffers.isEmpty() && item.priceStatus == "verified_from_source") {
                     // Fallback check only if item had no nested offers list
                     val targetId = storeFilterToRetailerId(storeFilter)
                     val inferred = inferRetailerId(item.store, item.productUrl)
                     if (targetId != null && inferred == targetId) {
-                        filtered.add(item)
+                        filtered.add(item.copy(thirdPartyOffers = emptyList()))
                     }
                 }
             }

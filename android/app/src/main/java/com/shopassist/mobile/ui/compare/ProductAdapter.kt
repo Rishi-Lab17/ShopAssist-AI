@@ -15,6 +15,7 @@ import com.shopassist.mobile.R
 import com.shopassist.mobile.data.models.ProductSearchResult
 import com.shopassist.mobile.data.models.RetailerOffer
 import com.shopassist.mobile.ui.util.ImageLoader
+import com.shopassist.mobile.ui.util.TimestampFormatter
 import kotlinx.coroutines.CoroutineScope
 
 class ProductAdapter(
@@ -115,6 +116,27 @@ class ProductAdapter(
             }
         }
 
+        if (ui.sellerAvailabilityText != null) {
+            holder.tvSellerAvailability.visibility = View.VISIBLE
+            holder.tvSellerAvailability.text = ui.sellerAvailabilityText
+        } else {
+            holder.tvSellerAvailability.visibility = View.GONE
+        }
+
+        if (ui.conditionalDiscountsText != null) {
+            holder.tvConditionalDiscounts.visibility = View.VISIBLE
+            holder.tvConditionalDiscounts.text = ui.conditionalDiscountsText
+        } else {
+            holder.tvConditionalDiscounts.visibility = View.GONE
+        }
+
+        if (ui.retailerUnavailableSummary != null) {
+            holder.tvRetailerUnavailableNote.visibility = View.VISIBLE
+            holder.tvRetailerUnavailableNote.text = ui.retailerUnavailableSummary
+        } else {
+            holder.tvRetailerUnavailableNote.visibility = View.GONE
+        }
+
         if (ui.variantComparisonNote != null) {
             holder.tvVariantComparisonNote.visibility = View.VISIBLE
             holder.tvVariantComparisonNote.text = ui.variantComparisonNote
@@ -127,19 +149,24 @@ class ProductAdapter(
             if (ui.hasRealRating) Color.parseColor("#19233A") else Color.parseColor("#6F7B91")
         )
 
-        // Expandable retailer offers list (supports viewing ALL verified & partially verified offers)
-        val totalOffers = ui.verifiedOffers.size + ui.partialOffers.size
+        // Expandable retailer offers + Tier-3 third-party comparison references
+        val totalOffers = ui.verifiedOffers.size + ui.partialOffers.size + ui.thirdPartyOffers.size
         if (totalOffers > 0) {
             holder.llOffersWrapper.visibility = View.VISIBLE
             val isExpanded = expandedCardKeys.contains(cardKey)
             holder.btnToggleOffers.text = if (isExpanded) {
-                "▲ Hide offers ($totalOffers)"
+                "▲ Hide offers & references ($totalOffers)"
             } else {
-                "▼ View all offers ($totalOffers)"
+                "▼ View offers & references ($totalOffers)"
             }
             holder.llExpandedOffersContainer.visibility = if (isExpanded) View.VISIBLE else View.GONE
             if (isExpanded) {
-                populateOfferRows(holder.llExpandedOffersContainer, ui.verifiedOffers, ui.partialOffers)
+                populateOfferRows(
+                    holder.llExpandedOffersContainer,
+                    ui.verifiedOffers,
+                    ui.partialOffers,
+                    ui.thirdPartyOffers
+                )
             } else {
                 holder.llExpandedOffersContainer.removeAllViews()
             }
@@ -181,6 +208,7 @@ class ProductAdapter(
         }
         if (ui.showVisitRetailer) {
             holder.btnBuy.visibility = View.VISIBLE
+            holder.btnBuy.text = "Open retailer listing"
             holder.btnBuy.setOnClickListener {
                 onVisitStoreClick(product)
             }
@@ -196,7 +224,8 @@ class ProductAdapter(
     private fun populateOfferRows(
         container: LinearLayout,
         verifiedOffers: List<RetailerOffer>,
-        partialOffers: List<RetailerOffer>
+        partialOffers: List<RetailerOffer>,
+        thirdPartyOffers: List<RetailerOffer>
     ) {
         container.removeAllViews()
         val ctx = container.context
@@ -213,13 +242,13 @@ class ProductAdapter(
             }
             container.addView(header)
             verifiedOffers.forEach { offer ->
-                container.addView(createOfferRowView(container, offer, isPartial = false))
+                container.addView(createOfferRowView(container, offer, isPartial = false, isThirdParty = false))
             }
         }
 
         if (partialOffers.isNotEmpty()) {
             val header = TextView(ctx).apply {
-                text = "PARTIALLY VERIFIED OFFERS (${partialOffers.size})"
+                text = "OTHER / UNAVAILABLE OFFERS (${partialOffers.size})"
                 setTextColor(Color.parseColor("#B45309"))
                 textSize = 10.5f
                 setTypeface(null, android.graphics.Typeface.BOLD)
@@ -227,7 +256,21 @@ class ProductAdapter(
             }
             container.addView(header)
             partialOffers.forEach { offer ->
-                container.addView(createOfferRowView(container, offer, isPartial = true))
+                container.addView(createOfferRowView(container, offer, isPartial = true, isThirdParty = false))
+            }
+        }
+
+        if (thirdPartyOffers.isNotEmpty()) {
+            val header = TextView(ctx).apply {
+                text = "THIRD-PARTY REFERENCE PRICES (UNVERIFIED) (${thirdPartyOffers.size})"
+                setTextColor(Color.parseColor("#475569"))
+                textSize = 10.5f
+                setTypeface(null, android.graphics.Typeface.BOLD)
+                setPadding(dp(4), dp(8), dp(4), dp(4))
+            }
+            container.addView(header)
+            thirdPartyOffers.forEach { offer ->
+                container.addView(createOfferRowView(container, offer, isPartial = true, isThirdParty = true))
             }
         }
     }
@@ -235,7 +278,8 @@ class ProductAdapter(
     private fun createOfferRowView(
         parent: ViewGroup,
         offer: RetailerOffer,
-        isPartial: Boolean
+        isPartial: Boolean,
+        isThirdParty: Boolean
     ): View {
         val ctx = parent.context
         val density = ctx.resources.displayMetrics.density
@@ -261,8 +305,15 @@ class ProductAdapter(
 
         val variantPart = offer.variant.takeIf { it.isNotBlank() && !it.equals("Standard", ignoreCase = true) }
             ?.let { " • $it" } ?: ""
+        val displayTitle = if (isThirdParty) {
+            val refSite = offer.sourceName ?: offer.retailer
+            val mentioned = offer.mentionedRetailer?.let { " (mentions $it)" } ?: ""
+            "$refSite$mentioned$variantPart"
+        } else {
+            "${offer.retailer}$variantPart"
+        }
         val titleTv = TextView(ctx).apply {
-            text = "${offer.retailer}$variantPart"
+            text = displayTitle
             setTextColor(Color.parseColor("#19233A"))
             textSize = 12.5f
             setTypeface(null, android.graphics.Typeface.BOLD)
@@ -270,11 +321,21 @@ class ProductAdapter(
         infoCol.addView(titleTv)
 
         val metaParts = ArrayList<String>()
-        if (!offer.discount.isNullOrBlank()) metaParts.add(offer.discount)
-        if (!offer.availability.isNullOrBlank()) metaParts.add(offer.availability)
-        if (!offer.retrievedAt.isNullOrBlank()) {
-            metaParts.add(offer.retrievedAt.replace("T", " ").substringBefore("+").substringBefore("."))
+        if (isThirdParty) {
+            metaParts.add("Third-party reference price (unverified)")
+        } else {
+            offer.sellerName?.takeIf { it.isNotBlank() }?.let { metaParts.add("Seller: $it") }
+            if (!offer.inStock) {
+                metaParts.add("Out of stock")
+            } else if (!offer.availability.isNullOrBlank()) {
+                metaParts.add(offer.availability)
+            }
+            if (!offer.unavailableReason.isNullOrBlank()) {
+                metaParts.add(offer.unavailableReason)
+            }
+            if (!offer.discount.isNullOrBlank()) metaParts.add(offer.discount)
         }
+        TimestampFormatter.formatToIst(offer.retrievedAt)?.let { metaParts.add(it) }
         if (metaParts.isNotEmpty()) {
             val metaTv = TextView(ctx).apply {
                 text = metaParts.joinToString(" • ")
@@ -283,10 +344,24 @@ class ProductAdapter(
             }
             infoCol.addView(metaTv)
         }
+        if (!isThirdParty && offer.conditionalDiscounts.isNotEmpty()) {
+            val discTv = TextView(ctx).apply {
+                text = "Conditional: ${offer.conditionalDiscounts.take(2).joinToString("; ")}"
+                setTextColor(Color.parseColor("#B45309"))
+                textSize = 10.5f
+            }
+            infoCol.addView(discTv)
+        }
 
         val priceTv = TextView(ctx).apply {
             text = offer.priceDisplay
-            setTextColor(if (isPartial) Color.parseColor("#B45309") else Color.parseColor("#1B8A5A"))
+            setTextColor(
+                when {
+                    isThirdParty -> Color.parseColor("#475569")
+                    isPartial -> Color.parseColor("#B45309")
+                    else -> Color.parseColor("#1B8A5A")
+                }
+            )
             textSize = 13.5f
             setTypeface(null, android.graphics.Typeface.BOLD)
             setPadding(dp(8), 0, dp(8), 0)
@@ -295,7 +370,11 @@ class ProductAdapter(
         row.addView(infoCol)
         row.addView(priceTv)
 
-        val safeUrl = offer.productUrl?.takeIf { ProductCardUiMapper.isSafeHttpUrl(it) }
+        val safeUrl = if (!isThirdParty && offer.directRetailer) {
+            offer.productUrl?.takeIf { ProductCardUiMapper.isSafeHttpUrl(it) }
+        } else {
+            null
+        }
         if (safeUrl != null) {
             val openBtn = MaterialButton(ctx, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
                 text = "Open"
@@ -326,6 +405,9 @@ class ProductAdapter(
         val tvVariantBadge: TextView = itemView.findViewById(R.id.tvProductVariantBadge)
         val tvPrice: TextView = itemView.findViewById(R.id.tvProductPrice)
         val tvPriceSubtext: TextView = itemView.findViewById(R.id.tvProductPriceSubtext)
+        val tvSellerAvailability: TextView = itemView.findViewById(R.id.tvProductSellerAvailability)
+        val tvConditionalDiscounts: TextView = itemView.findViewById(R.id.tvProductConditionalDiscounts)
+        val tvRetailerUnavailableNote: TextView = itemView.findViewById(R.id.tvRetailerUnavailableNote)
         val tvVariantComparisonNote: TextView = itemView.findViewById(R.id.tvVariantComparisonNote)
         val tvRating: TextView = itemView.findViewById(R.id.tvProductRating)
         val llOffersWrapper: LinearLayout = itemView.findViewById(R.id.llOffersWrapper)

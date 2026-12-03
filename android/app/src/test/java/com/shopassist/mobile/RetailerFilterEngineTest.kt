@@ -262,4 +262,55 @@ class RetailerFilterEngineTest {
         val filtered = RetailerFilterEngine.filterAndSortItems(listOf(item), "All Stores", OfferSortOption.LOWEST_PRICE)
         assertEquals("$799", filtered.first().price)
     }
+
+    @Test
+    fun `out of stock and stale offers are excluded from verified price range`() {
+        val oosOffer = RetailerOffer(
+            retailer = "Flipkart",
+            retailerId = "flipkart",
+            model = "Samsung Galaxy S26 Ultra",
+            variant = "256 GB",
+            variantKey = "256gb",
+            price = 124999.0,
+            priceDisplay = "₹1,24,999",
+            inStock = false,
+            availability = "Out of stock",
+            productUrl = "https://www.flipkart.com/s26-ultra",
+            verificationStatus = "UNAVAILABLE",
+            directRetailer = true
+        )
+        val staleOffer = RetailerOffer(
+            retailer = "Amazon India",
+            retailerId = "amazon_india",
+            model = "Samsung Galaxy S26 Ultra",
+            variant = "256 GB",
+            variantKey = "256gb",
+            price = 129999.0,
+            priceDisplay = "₹1,29,999",
+            inStock = true,
+            freshnessStatus = "stale",
+            productUrl = "https://www.amazon.in/dp/B0S26ULTRA",
+            verificationStatus = "VERIFIED",
+            directRetailer = true
+        )
+        val item = ProductSearchResult(
+            title = "Samsung Galaxy S26 Ultra",
+            price = "₹1,24,999",
+            store = "Flipkart",
+            priceStatus = "verified_from_source",
+            verificationStatus = "VERIFIED",
+            retailerOffers = listOf(oosOffer, staleOffer)
+        )
+        val filteredAll = RetailerFilterEngine.filterAndSortItems(listOf(item), "All Stores", OfferSortOption.LOWEST_PRICE)
+        assertEquals(1, filteredAll.size)
+        assertEquals(RetailerFilterEngine.UNAVAILABLE_PRICE_MESSAGE, filteredAll.first().price)
+        assertEquals("unavailable", filteredAll.first().priceStatus)
+        assertEquals(null, filteredAll.first().productUrl)
+
+        val filteredFk = RetailerFilterEngine.filterAndSortItems(listOf(item), "Flipkart", OfferSortOption.LOWEST_PRICE)
+        assertEquals(1, filteredFk.size)
+        assertEquals(RetailerFilterEngine.UNAVAILABLE_PRICE_MESSAGE, filteredFk.first().price)
+        assertEquals("unavailable", filteredFk.first().priceStatus)
+        assertEquals(null, filteredFk.first().productUrl)
+    }
 }

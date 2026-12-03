@@ -766,14 +766,45 @@ def check_price_alert(alert_id, create_update_event: bool = True) -> dict:
     )
     exact_variant = row["exact_variant"] if "exact_variant" in keys else None
     product_id = row["product_id"] if "product_id" in keys else None
+    prev_source = row["current_source"] if "current_source" in keys else None
+    locked_store = row["store"]
+    if (locked_store or "").strip().lower() in ("any store", "all stores", "all", "") and prev_source:
+        norm_prev = normalize_store_name(prev_source)
+        if norm_prev and norm_prev not in ("Online Store", "Any store", "All Stores"):
+            locked_store = norm_prev
 
     try:
         offer = fetch_shopping_price(
             row["product"],
-            row["store"],
+            locked_store,
             target_price=row["target_price"],
             exact_variant=exact_variant,
         )
+        ver_status = str(offer.get("verification_status") or "VERIFIED").upper()
+        if ver_status != "VERIFIED":
+            raise LookupError(f"Price observation for '{row['product']}' is {ver_status}, not VERIFIED.")
+        fresh_status = str(offer.get("freshness_status") or "fresh").lower()
+        if fresh_status == "stale":
+            raise LookupError("Price observation is stale (>24 hours old) and cannot trigger a price alert.")
+
+        new_source = normalize_store_name(offer.get("source") or "")
+        if prev_source and previous_price is not None:
+            norm_prev = normalize_store_name(prev_source)
+            if norm_prev and norm_prev not in ("Online Store", "Any store", "All Stores") and new_source != norm_prev:
+                raise LookupError(
+                    f"Cross-retailer comparison blocked: alert tracks {norm_prev}, retrieved {new_source}."
+                )
+
+        if exact_variant and offer.get("variant") and offer["variant"] != "Standard":
+            req_attrs = extract_variant_attributes(exact_variant)
+            got_attrs = extract_variant_attributes(offer["variant"])
+            if req_attrs["storage"] and got_attrs["storage"] and req_attrs["storage"].lower() != got_attrs["storage"].lower():
+                raise LookupError(f"Variant mismatch: expected {req_attrs['storage']}, got {got_attrs['storage']}.")
+            if req_attrs["ram"] and got_attrs["ram"] and req_attrs["ram"].lower() != got_attrs["ram"].lower():
+                raise LookupError(f"RAM mismatch: expected {req_attrs['ram']}, got {got_attrs['ram']}.")
+            if req_attrs["colour"] and got_attrs["colour"] and req_attrs["colour"].lower() != got_attrs["colour"].lower():
+                raise LookupError(f"Colour mismatch: expected {req_attrs['colour']}, got {got_attrs['colour']}.")
+
         new_price = float(offer["price"])
         target_reached = new_price <= float(row["target_price"])
         alerted = target_reached
@@ -1651,6 +1682,8 @@ def api_health():
         "gemini_model": MODEL,
         "research_configured": True,
         "verification_engine_enabled": True,
+        "retailer_adapters_enabled": True,
+        "accuracy_pipeline_version": "tier1_tier2_strict_v1",
         "grounding_enabled": True,
         "grounding_supported_on_free_tier": True,
         "search_provider": active_provider.name,

@@ -60,6 +60,7 @@ import com.shopassist.mobile.ui.compare.ProductAdapter
 import com.shopassist.mobile.ui.compare.ProductCardUiMapper
 import com.shopassist.mobile.ui.compare.RetailerFilterEngine
 import com.shopassist.mobile.ui.compare.VerificationStyle
+import com.shopassist.mobile.ui.util.TimestampFormatter
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -653,15 +654,17 @@ class MainActivity : AppCompatActivity() {
                 }
             },
             onSetAlertClick = { product ->
-                val leadOffer = product.retailerOffers.firstOrNull()
+                val leadOffer = product.retailerOffers.firstOrNull {
+                    RetailerFilterEngine.isOfferVerifiedAndComparable(it)
+                }
                 val prefillPrice = product.lowestVerifiedPrice?.let { String.format(Locale.US, "%.0f", it) }
                     ?: leadOffer?.price?.let { String.format(Locale.US, "%.0f", it) }
-                    ?: product.price
+                    ?: ""
                 showCreateAlertDialog(
                     prefillProduct = product.exactModel ?: product.title,
                     prefillVariant = product.variant?.takeIf { !it.equals("Standard", ignoreCase = true) } ?: "",
                     prefillPrice = prefillPrice,
-                    prefillStore = leadOffer?.retailer ?: product.store,
+                    prefillStore = leadOffer?.retailer ?: "Any store",
                     prefillUrl = leadOffer?.productUrl ?: product.productUrl ?: "",
                     prefillCurrentPrice = product.lowestVerifiedPrice ?: leadOffer?.price,
                     prefillCurrentSource = leadOffer?.retailer
@@ -910,6 +913,12 @@ class MainActivity : AppCompatActivity() {
         dialogView.findViewById<TextView>(R.id.tvPdPrice).text = ui.priceText
         dialogView.findViewById<TextView>(R.id.tvPdPriceNote).text = buildString {
             append(ui.priceSubtext)
+            if (!ui.sellerAvailabilityText.isNullOrBlank()) {
+                append("\n${ui.sellerAvailabilityText}")
+            }
+            if (!ui.conditionalDiscountsText.isNullOrBlank()) {
+                append("\n${ui.conditionalDiscountsText}")
+            }
             if (product.lowestVerifiedPrice != null && product.highestVerifiedPrice != null &&
                 product.highestVerifiedPrice > product.lowestVerifiedPrice + 1.0
             ) {
@@ -931,19 +940,23 @@ class MainActivity : AppCompatActivity() {
             tvVerifiedHeader.text = "VERIFIED RETAILER OFFERS (${ui.verifiedOffers.size})"
             llVerified.visibility = View.VISIBLE
             ui.verifiedOffers.forEach { offer ->
-                llVerified.addView(buildDetailOfferRow(offer, isPartial = false, dp = ::dp))
+                llVerified.addView(buildDetailOfferRow(offer, isPartial = false, isThirdParty = false, dp = ::dp))
             }
         }
 
-        // Partially Verified Offers
+        // Partially Verified / Other Offers + Third-Party Reference Offers
         val llPartial = dialogView.findViewById<LinearLayout>(R.id.llPdPartialOffers)
         val tvPartialHeader = dialogView.findViewById<TextView>(R.id.tvPdPartialHeader)
-        if (ui.partialOffers.isNotEmpty()) {
+        val combinedOtherCount = ui.partialOffers.size + ui.thirdPartyOffers.size
+        if (combinedOtherCount > 0) {
             tvPartialHeader.visibility = View.VISIBLE
-            tvPartialHeader.text = "PARTIALLY VERIFIED / REPORTED OFFERS (${ui.partialOffers.size})"
+            tvPartialHeader.text = "OTHER OFFERS & THIRD-PARTY REFERENCES ($combinedOtherCount)"
             llPartial.visibility = View.VISIBLE
             ui.partialOffers.forEach { offer ->
-                llPartial.addView(buildDetailOfferRow(offer, isPartial = true, dp = ::dp))
+                llPartial.addView(buildDetailOfferRow(offer, isPartial = true, isThirdParty = false, dp = ::dp))
+            }
+            ui.thirdPartyOffers.forEach { offer ->
+                llPartial.addView(buildDetailOfferRow(offer, isPartial = true, isThirdParty = true, dp = ::dp))
             }
         }
 
@@ -1042,15 +1055,17 @@ class MainActivity : AppCompatActivity() {
 
         dialogView.findViewById<MaterialButton>(R.id.btnPdSetAlert).setOnClickListener {
             dialog.dismiss()
-            val leadOffer = product.retailerOffers.firstOrNull()
+            val leadOffer = product.retailerOffers.firstOrNull {
+                RetailerFilterEngine.isOfferVerifiedAndComparable(it)
+            }
             val prefillPrice = product.lowestVerifiedPrice?.let { String.format(Locale.US, "%.0f", it) }
                 ?: leadOffer?.price?.let { String.format(Locale.US, "%.0f", it) }
-                ?: product.price
+                ?: ""
             showCreateAlertDialog(
                 prefillProduct = product.exactModel ?: product.title,
                 prefillVariant = product.variant?.takeIf { !it.equals("Standard", ignoreCase = true) } ?: "",
                 prefillPrice = prefillPrice,
-                prefillStore = leadOffer?.retailer ?: product.store,
+                prefillStore = leadOffer?.retailer ?: "Any store",
                 prefillUrl = leadOffer?.productUrl ?: product.productUrl ?: "",
                 prefillCurrentPrice = product.lowestVerifiedPrice ?: leadOffer?.price,
                 prefillCurrentSource = leadOffer?.retailer
@@ -1077,6 +1092,7 @@ class MainActivity : AppCompatActivity() {
     private fun buildDetailOfferRow(
         offer: RetailerOffer,
         isPartial: Boolean,
+        isThirdParty: Boolean = false,
         dp: (Int) -> Int
     ): View {
         val row = LinearLayout(this).apply {
@@ -1095,17 +1111,33 @@ class MainActivity : AppCompatActivity() {
         }
         val varLabel = offer.variant.takeIf { it.isNotBlank() && !it.equals("Standard", ignoreCase = true) }
             ?.let { " ($it)" } ?: ""
+        val offerTitle = if (isThirdParty) {
+            val refSite = offer.sourceName ?: offer.retailer
+            val mentioned = offer.mentionedRetailer?.let { " (mentions $it)" } ?: ""
+            "$refSite$mentioned$varLabel"
+        } else {
+            "${offer.retailer}$varLabel"
+        }
         left.addView(TextView(this).apply {
-            text = "${offer.retailer}$varLabel"
+            text = offerTitle
             setTextColor(Color.parseColor("#19233A"))
             textSize = 13f
             setTypeface(null, Typeface.BOLD)
         })
-        val sub = listOfNotNull(
-            offer.discount,
-            offer.availability,
-            offer.retrievedAt?.replace("T", " ")?.substringBefore("+")?.substringBefore(".")
-        ).joinToString(" • ")
+        val sub = if (isThirdParty) {
+            listOfNotNull(
+                "Third-party reference price (unverified)",
+                TimestampFormatter.formatToIst(offer.retrievedAt)
+            ).joinToString(" • ")
+        } else {
+            listOfNotNull(
+                offer.sellerName?.takeIf { it.isNotBlank() }?.let { "Seller: $it" },
+                offer.discount,
+                if (!offer.inStock) "Out of stock" else offer.availability,
+                offer.unavailableReason,
+                TimestampFormatter.formatToIst(offer.retrievedAt)
+            ).joinToString(" • ")
+        }
         if (sub.isNotBlank()) {
             left.addView(TextView(this).apply {
                 text = sub
@@ -1113,9 +1145,22 @@ class MainActivity : AppCompatActivity() {
                 textSize = 11f
             })
         }
+        if (!isThirdParty && offer.conditionalDiscounts.isNotEmpty()) {
+            left.addView(TextView(this).apply {
+                text = "Conditional: ${offer.conditionalDiscounts.take(2).joinToString("; ")}"
+                setTextColor(Color.parseColor("#B45309"))
+                textSize = 10.5f
+            })
+        }
         val priceTv = TextView(this).apply {
             text = offer.priceDisplay
-            setTextColor(if (isPartial) Color.parseColor("#B45309") else Color.parseColor("#1B8A5A"))
+            setTextColor(
+                when {
+                    isThirdParty -> Color.parseColor("#475569")
+                    isPartial -> Color.parseColor("#B45309")
+                    else -> Color.parseColor("#1B8A5A")
+                }
+            )
             textSize = 14f
             setTypeface(null, Typeface.BOLD)
             setPadding(dp(8), 0, dp(8), 0)
@@ -1123,7 +1168,11 @@ class MainActivity : AppCompatActivity() {
         row.addView(left)
         row.addView(priceTv)
 
-        val safeUrl = offer.productUrl?.takeIf { ProductCardUiMapper.isSafeHttpUrl(it) }
+        val safeUrl = if (!isThirdParty && offer.directRetailer) {
+            offer.productUrl?.takeIf { ProductCardUiMapper.isSafeHttpUrl(it) }
+        } else {
+            null
+        }
         if (safeUrl != null) {
             row.addView(
                 MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {

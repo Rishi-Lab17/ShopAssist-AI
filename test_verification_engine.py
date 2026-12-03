@@ -4,10 +4,12 @@ import json
 import os
 import time
 import unittest
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import patch
 
 import backend
+import retailer_adapters as ra
 import verification_engine as ve
 
 
@@ -45,7 +47,7 @@ def make_source(
     snippet,
     source_name="Flipkart",
     tier="retailer",
-    retrieved_at="2026-12-02T05:30:00+00:00",
+    retrieved_at=None,
     retailer_price=None,
     price_display=None,
     currency="INR",
@@ -53,6 +55,8 @@ def make_source(
     reviews=None,
     image_url=None,
     is_shopping_listing=False,
+    provider="mock_search",
+    source_type="",
 ):
     return ve.RawSourceResult(
         title=title,
@@ -60,8 +64,8 @@ def make_source(
         snippet=snippet,
         source_name=source_name,
         source_tier=tier,
-        retrieved_at=retrieved_at,
-        provider="mock_search",
+        retrieved_at=retrieved_at or ve.utc_now_iso(),
+        provider=provider,
         retailer_price=retailer_price,
         price_display=price_display,
         currency=currency,
@@ -69,6 +73,7 @@ def make_source(
         reviews=reviews,
         image_url=image_url,
         is_shopping_listing=is_shopping_listing,
+        source_type=source_type,
     )
 
 
@@ -142,7 +147,8 @@ class VerificationEngineTests(unittest.TestCase):
         item = payload["items"][0]
         self.assertEqual(item["verification_status"], "UNAVAILABLE")
         self.assertEqual(item["price_status"], "unavailable")
-        self.assertEqual(item["price"], "Live price unavailable")
+        self.assertEqual(item["price"], ve.UNAVAILABLE_PRICE_MESSAGE)
+        self.assertIsNone(item["product_url"])
         self.assertEqual(len(item["retailer_offers"]), 0)
         self.assertEqual(len(item["specs"]), 0)
 
@@ -196,7 +202,7 @@ class VerificationEngineTests(unittest.TestCase):
 
     # 6. Cache expiration, stale price detection, and refresh=true
     def test_06_cache_expiration_stale_detection_and_refresh(self):
-        ts_old = "2026-12-02T01:00:00+00:00"
+        ts_old = (datetime.now(timezone.utc) - timedelta(minutes=30)).replace(microsecond=0).isoformat()
         s1 = make_source(
             "Sony WH-1000XM5 Wireless Headphones",
             "https://www.amazon.in/dp/sony-wh1000xm5",
@@ -502,10 +508,13 @@ class VerificationEngineTests(unittest.TestCase):
 
         p_all, _ = ve.run_verified_product_research("Apple iPhone 15 128 GB", "All Stores", provider=provider, gemini_client=gemini)
         all_offers = p_all["items"][0]["retailer_offers"]
-        self.assertGreaterEqual(len(all_offers), 5)
-        # Indirect 91mobiles offers must NOT be tagged as direct retailers
-        indirect = [o for o in all_offers if not o["direct_retailer"]]
-        self.assertTrue(all(o["verification_status"] == "PARTIALLY_VERIFIED" for o in indirect))
+        self.assertEqual(len(all_offers), 5)
+        self.assertTrue(all(o["direct_retailer"] for o in all_offers))
+        # Indirect 91mobiles offers must be isolated into third_party_offers as UNVERIFIED (never in retailer_offers)
+        tp_offers = p_all["items"][0]["third_party_offers"]
+        self.assertGreaterEqual(len(tp_offers), 3)
+        self.assertTrue(all(o["verification_status"] == "UNVERIFIED" and not o["direct_retailer"] and o["product_url"] is None for o in tp_offers))
+        self.assertTrue(all(o["retailer"] == "91mobiles" for o in tp_offers))
 
         for store_name, expected_id in [
             ("Amazon India", "amazon_india"),
@@ -743,7 +752,7 @@ class VerificationEngineTests(unittest.TestCase):
         fake_html = f"<html><script>window.__INITIAL_STATE__ = {json.dumps(fake_state)};</script></html>"
         fake_resp = SimpleNamespace(status_code=200, text=fake_html)
 
-        with patch.dict(os.environ, {"SEARCH_PROVIDER": "tavily_keyless", "SERPER_API_KEY": "", "TAVILY_API_KEY": ""}):
+        with patch.dict(os.environ, {"SEARCH_PROVIDER": "tavily_keyless", "SERPER_API_KEY": "", "TAVILY_API_KEY": "", "DISABLE_LIVE_RETAILER_ADAPTERS": "1"}):
             with patch.object(ve.TavilySearchProvider, "search", side_effect=ve.ProviderQuotaError("429 quota_exceeded")):
                 with patch.object(ve.requests, "get", return_value=fake_resp):
                     # All Stores fallback succeeds cleanly via flipkart_catalog
@@ -1090,6 +1099,309 @@ class VerificationEngineTests(unittest.TestCase):
                 self.assertEqual(ev2["id"], 1)
                 dismiss_key_2 = f"{ev2['id']}:{ev2['checked_at']}"
                 self.assertNotEqual(dismiss_key_1, dismiss_key_2)
+
+    # 23. Amazon India Tier-1 Adapter: Sponsored skip, base priceToPay vs bank offers, seller, CAPTCHA detection
+    def test_23_amazon_adapter_pdp_and_captcha_handling(self):
+        search_html = """
+        <div data-component-type="s-search-result" data-asin="B0SPONSOR1">
+          <span>Sponsored</span>
+          <h2><span>Apple</span></h2>
+          <h2><span>Spigen Back Panel Case Compatible with iPhone 18 Pro</span></h2>
+          <a href="/dp/B0SPONSOR1">link</a>
+        </div>
+        <div data-component-type="s-search-result" data-asin="B0REAL18PB">
+          <h2><span>Apple</span></h2>
+          <h2><span>Apple iPhone 18 Pro (256 GB) - Burgundy</span></h2>
+          <a href="/Apple-iPhone-18-Pro-Burgundy/dp/B0REAL18PB?ref=sr_1_1">link</a>
+          <span class="a-price"><span class="a-offscreen">₹1,34,900</span></span>
+        </div>
+        """
+        pdp_html = """
+        <html>
+          <span id="productTitle">Apple iPhone 18 Pro (256 GB) - Burgundy</span>
+          <div id="corePriceDisplay_desktop_feature_div">
+            <span class="priceToPay"><span class="a-offscreen">₹1,34,900</span></span>
+            <span class="basisPrice"><span class="a-offscreen">₹1,39,900</span></span>
+          </div>
+          <a id="sellerProfileTriggerId">Appario Retail Private Ltd</a>
+          <div id="availability"><span>In stock</span></div>
+          <div id="itembox-InstantBankDiscount">Flat INR 5000 Instant Discount on HDFC Bank Credit Card</div>
+          <span id="acrPopover" title="4.7 out of 5 stars"></span>
+          <span id="acrCustomerReviewText">1,240 ratings</span>
+        </html>
+        """
+        def fake_amz_get(url, *a, **k):
+            if "/s" in url and "/dp/" not in url:
+                return SimpleNamespace(status_code=200, text=search_html, url="https://www.amazon.in/s?k=iphone")
+            return SimpleNamespace(status_code=200, text=pdp_html, url="https://www.amazon.in/dp/B0REAL18PB")
+
+        with patch.object(ra.requests, "get", side_effect=fake_amz_get):
+            res = ra.AmazonIndiaAdapter().fetch_offers("Apple iPhone 18 Pro 256GB Burgundy")
+        self.assertEqual(res.status, "available")
+        self.assertEqual(len(res.offers), 1)
+        o = res.offers[0]
+        self.assertEqual(o["retailer_id"], "amazon_india")
+        self.assertEqual(o["price"], 134900.0)
+        self.assertEqual(o["original_price"], 139900.0)
+        self.assertEqual(o["seller_name"], "Appario Retail Private Ltd")
+        self.assertEqual(o["verification_status"], "VERIFIED")
+        self.assertEqual(o["freshness_status"], "fresh")
+        self.assertEqual(o["variant_match_status"], "exact")
+        self.assertEqual(o["source_type"], "tier1_direct")
+        self.assertTrue(any("5000" in d or "HDFC" in d for d in o["conditional_discounts"]))
+
+        # CAPTCHA / 503 block is NEVER bypassed and reports blocked / unavailable
+        captcha_resp = SimpleNamespace(
+            status_code=200,
+            text="<html><form action='/errors/validateCaptcha'>Enter the characters you see below</form></html>",
+            url="https://www.amazon.in/errors/validateCaptcha",
+        )
+        with patch.object(ra.requests, "get", return_value=captcha_resp):
+            blocked_res = ra.AmazonIndiaAdapter().fetch_offers("Apple iPhone 18 Pro 256GB Burgundy")
+        self.assertEqual(blocked_res.status, "blocked")
+        self.assertEqual(blocked_res.offers, [])
+        self.assertIn("CAPTCHA", blocked_res.error_reason)
+
+    # 24. Flipkart Tier-1 Adapter: base finalPrice, sellerName, OUT_OF_STOCK exclusion
+    def test_24_flipkart_adapter_out_of_stock_and_pdp(self):
+        search_state = {
+            "pageDataV4": {"page": {"data": {"10002": [{"widget": {"data": {"products": [{
+                "productInfo": {"value": {
+                    "titles": {"title": "Samsung Galaxy S26 Ultra 5G (Titanium Black, 256 GB)"},
+                    "baseUrl": "/samsung-galaxy-s26-ultra-256-gb/p/itm999",
+                    "pricing": {"finalPrice": {"value": 124999}, "mrp": {"value": 134999}},
+                    "availability": {"displayState": "OUT_OF_STOCK"},
+                    "rating": {"average": 4.7, "count": 410},
+                }}
+            }]}}}]}}}
+        }
+        pdp_state = {
+            "pageDataV4": {"page": {"data": {"10002": [{"widget": {"data": {
+                "productInfo": {"value": {
+                    "titles": {"title": "Samsung Galaxy S26 Ultra 5G (Titanium Black, 256 GB)"},
+                    "pricing": {"finalPrice": {"value": 124999}, "mrp": {"value": 134999}},
+                    "availability": {"displayState": "OUT_OF_STOCK"},
+                }},
+                "sellerInfo": {"sellerName": "SuperComNet"},
+            }}}]}}}
+        }
+        def fake_fk_get(url, *a, **k):
+            state = search_state if "/search" in url else pdp_state
+            return SimpleNamespace(
+                status_code=200,
+                text=f"<html><script>window.__INITIAL_STATE__ = {json.dumps(state)};</script></html>",
+                url=url,
+            )
+
+        with patch.object(ra.requests, "get", side_effect=fake_fk_get):
+            res = ra.FlipkartAdapter().fetch_offers("Samsung Galaxy S26 Ultra 256GB")
+        self.assertEqual(len(res.offers), 1)
+        o = res.offers[0]
+        self.assertFalse(o["in_stock"])
+        self.assertEqual(o["verification_status"], "UNAVAILABLE")
+        self.assertIsNone(o["price"])
+        # Out-of-stock offer must NEVER enter comparable verified offers
+        comp, _, _ = ve._select_comparable_verified_offers(res.offers)
+        self.assertEqual(comp, [])
+
+    # 25. Croma / Reliance Digital 403 & Vijay Sales SPA empty -> honest unavailable
+    def test_25_blocked_and_spa_retailers_honestly_unavailable(self):
+        resp_403 = SimpleNamespace(status_code=403, text="Access Denied", url="https://www.croma.com/searchB")
+        with patch.object(ra.requests, "get", return_value=resp_403):
+            c_res = ra.CromaAdapter().fetch_offers("Apple MacBook Air M4 16GB 256GB")
+            r_res = ra.RelianceDigitalAdapter().fetch_offers("Apple MacBook Air M4 16GB 256GB")
+        self.assertEqual(c_res.status, "blocked")
+        self.assertEqual(c_res.offers, [])
+        self.assertEqual(r_res.status, "blocked")
+        self.assertEqual(r_res.offers, [])
+
+        spa_resp = SimpleNamespace(status_code=200, text="<html><body><div id='root'></div></body></html>", url="https://www.vijaysales.com/search-listing")
+        with patch.object(ra.requests, "get", return_value=spa_resp):
+            v_res = ra.VijaySalesAdapter().fetch_offers("OnePlus Buds Pro 3")
+        self.assertEqual(v_res.status, "unavailable")
+        self.assertEqual(v_res.offers, [])
+
+    # 26. Search snippets (Tavily/Brave) NEVER treated as verified live prices; Tier-3 isolated
+    def test_26_search_snippets_rejected_and_tier3_isolated(self):
+        tavily_amz_snippet = make_source(
+            "Apple iPhone 18 Pro 256GB Burgundy",
+            "https://www.amazon.in/dp/B0REAL18PB",
+            "Apple iPhone 18 Pro 256GB Burgundy ₹1,19,900 deal",
+            source_name="Amazon India",
+            tier="retailer",
+            provider="tavily_keyless",
+        )
+        smartprix_91 = make_source(
+            "Apple iPhone 18 Pro 256GB Price in India",
+            "https://www.91mobiles.com/apple-iphone-18-pro-price",
+            "Amazon India ₹1,34,900 Flipkart ₹1,32,900 256 GB",
+            source_name="91mobiles",
+            tier="reputable_tech",
+            provider="tavily_keyless",
+        )
+        provider = MockSearchProvider(lambda q, *a, **k: ([tavily_amz_snippet, smartprix_91], []))
+        payload, status = ve.run_verified_product_research(
+            "Apple iPhone 18 Pro 256GB Burgundy",
+            provider=provider,
+            gemini_client=None,
+        )
+        self.assertEqual(status, 200)
+        item = payload["items"][0]
+        # Tavily snippet must NOT create a verified offer, and 91mobiles must NOT be in retailer_offers
+        self.assertEqual(item["retailer_offers"], [])
+        self.assertGreaterEqual(len(item["third_party_offers"]), 2)
+        self.assertEqual(item["price_status"], "unavailable")
+        self.assertEqual(item["price"], ve.UNAVAILABLE_PRICE_MESSAGE)
+        self.assertIsNone(item["lowest_verified_price"])
+        self.assertIsNone(item["product_url"])
+        for tp in item["third_party_offers"]:
+            self.assertEqual(tp["verification_status"], "UNVERIFIED")
+            self.assertEqual(tp["source_type"], "tier3_comparison")
+            self.assertNotEqual(tp["retailer"], "Amazon India")
+            self.assertIsNone(tp["product_url"])
+
+    # 27. Strict variant & accessory checks (MacBook paired 16GB/256GB, Pro vs Pro Max, Burgundy, back panel, lens guard, AppleCare)
+    def test_27_strict_variant_and_accessory_validation(self):
+        # MacBook paired RAM + storage extraction
+        mac_attrs = ra.extract_variant_attributes("Apple MacBook Air M4 16GB 256GB Sky Blue")
+        self.assertEqual(mac_attrs["ram"], "16 GB")
+        self.assertEqual(mac_attrs["storage"], "256 GB")
+        self.assertEqual(mac_attrs["colour"], "Sky Blue")
+
+        m_exact, _ = ra.evaluate_variant_match(
+            "Apple MacBook Air M4 16GB 256GB",
+            "Apple MacBook Air (M4, 2025) 16GB Unified Memory 256GB SSD - Midnight",
+        )
+        self.assertEqual(m_exact, "exact")
+
+        m_ram_bad, _ = ra.evaluate_variant_match(
+            "Apple MacBook Air M4 16GB 256GB",
+            "Apple MacBook Air M4 24GB 256GB",
+        )
+        self.assertEqual(m_ram_bad, "mismatch")
+
+        # Pro vs Pro Max & 256GB vs 1TB & Burgundy vs Silver
+        self.assertEqual(ra.evaluate_variant_match("Apple iPhone 18 Pro 256GB Burgundy", "Apple iPhone 18 Pro Max 256GB Burgundy")[0], "mismatch")
+        self.assertEqual(ra.evaluate_variant_match("Apple iPhone 18 Pro 256GB Burgundy", "Apple iPhone 18 Pro 1TB Burgundy")[0], "mismatch")
+        self.assertEqual(ra.evaluate_variant_match("Apple iPhone 18 Pro 256GB Burgundy", "Apple iPhone 18 Pro 256GB Silver")[0], "mismatch")
+
+        # Accessory & AppleCare rejections
+        for acc in (
+            "Compatible with Apple iPhone 18 Pro Back Panel Burgundy",
+            "Camera Lens Protector Guard for iPhone 18 Pro",
+            "AppleCare+ Protection Plan for iPhone 18 Pro 256GB",
+            "Tempered Glass for Samsung Galaxy S26 Ultra",
+        ):
+            self.assertEqual(ra.evaluate_variant_match("Apple iPhone 18 Pro 256GB Burgundy", acc)[0], "mismatch")
+
+    # 28. Freshness tiers & >24h stale price cache rejection (never overwrites retrieved_at)
+    def test_28_freshness_and_24h_stale_rejection(self):
+        now = datetime.now(timezone.utc)
+        ts_fresh = (now - timedelta(minutes=5)).replace(microsecond=0).isoformat()
+        ts_aging = (now - timedelta(hours=3)).replace(microsecond=0).isoformat()
+        ts_stale = (now - timedelta(hours=25)).replace(microsecond=0).isoformat()
+
+        self.assertEqual(ra.classify_freshness(ts_fresh, now=now), "fresh")
+        self.assertEqual(ra.classify_freshness(ts_aging, now=now), "aging")
+        self.assertEqual(ra.classify_freshness(ts_stale, now=now), "stale")
+        self.assertEqual(ra.classify_freshness(None, now=now), "unavailable")
+
+        # Stale >24h source cannot become VERIFIED
+        s_stale = make_source(
+            "OnePlus Buds Pro 3",
+            "https://www.amazon.in/dp/B0OPBP3",
+            "OnePlus Buds Pro 3 ₹11,999",
+            source_name="Amazon India",
+            tier="retailer",
+            retrieved_at=ts_stale,
+        )
+        p = MockSearchProvider(lambda q, *a, **k: ([s_stale], []))
+        payload, _ = ve.run_verified_product_research("OnePlus Buds Pro 3", provider=p, gemini_client=None)
+        item = payload["items"][0]
+        self.assertEqual(item["price_status"], "unavailable")
+        self.assertEqual(item["price"], ve.UNAVAILABLE_PRICE_MESSAGE)
+        self.assertEqual(item["retailer_offers"][0]["freshness_status"], "stale")
+        self.assertEqual(item["retailer_offers"][0]["verification_status"], "UNAVAILABLE")
+
+        # Cache hit preserves retrieved_at and updates freshness dynamically when crossing >24h
+        s_fresh = make_source(
+            "OnePlus Buds Pro 3",
+            "https://www.amazon.in/dp/B0OPBP3",
+            "OnePlus Buds Pro 3 ₹11,999",
+            source_name="Amazon India",
+            tier="retailer",
+            retrieved_at=ts_fresh,
+        )
+        ve.clear_verification_caches()
+        p_fresh = MockSearchProvider(lambda q, *a, **k: ([s_fresh], []))
+        res1, _ = ve.run_verified_product_research("OnePlus Buds Pro 3", provider=p_fresh, gemini_client=None)
+        self.assertEqual(res1["items"][0]["price_status"], "verified_from_source")
+        self.assertEqual(res1["items"][0]["retrieved_at"], ts_fresh)
+
+        # Mutate cached offer timestamp to >24h ago in RESEARCH_CACHE without clearing cache
+        r_key = next(iter(ve.RESEARCH_CACHE.keys()))
+        c_ts, c_payload = ve.RESEARCH_CACHE[r_key]
+        c_payload["items"][0]["retrieved_at"] = ts_stale
+        c_payload["items"][0]["retailer_offers"][0]["retrieved_at"] = ts_stale
+        ve.RESEARCH_CACHE[r_key] = (c_ts, c_payload)
+
+        res2, _ = ve.run_verified_product_research("OnePlus Buds Pro 3", provider=p_fresh, gemini_client=None)
+        self.assertTrue(res2["cached"])
+        self.assertEqual(res2["items"][0]["retailer_offers"][0]["retrieved_at"], ts_stale)
+        self.assertEqual(res2["items"][0]["retailer_offers"][0]["freshness_status"], "stale")
+        self.assertEqual(res2["items"][0]["retailer_offers"][0]["verification_status"], "UNAVAILABLE")
+        self.assertEqual(res2["items"][0]["price_status"], "unavailable")
+
+    # 29. Price Alert same-retailer lock (never compares Amazon against Flipkart or non-verified offers)
+    def test_29_price_alert_same_retailer_lock_and_verification_gate(self):
+        import tempfile
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp_db = Path(tmpdir) / "alerts_lock.sqlite3"
+            with patch.object(backend, "DATABASE_PATH", tmp_db):
+                backend.initialize_alert_db()
+                client = backend.app.test_client()
+
+                r_create = client.post("/api/price-alerts", json={
+                    "product": "Apple iPhone 18 Pro 256GB Burgundy",
+                    "target_price": 130000,
+                    "store": "Any store",
+                    "exact_variant": "256 GB • Burgundy",
+                    "current_price": 134900,
+                    "current_source": "Amazon India",
+                    "product_url": "https://www.amazon.in/dp/B0REAL18PB",
+                }).get_json()
+                aid = r_create["alert"]["id"]
+
+                # Even if store='Any store', cross-retailer Flipkart offer MUST be rejected
+                with patch.object(backend, "fetch_shopping_price", return_value={
+                    "price": 128000.0,
+                    "source": "Flipkart",
+                    "title": "Apple iPhone 18 Pro (Burgundy, 256 GB)",
+                    "variant": "256 GB • Burgundy",
+                    "url": "https://www.flipkart.com/iphone-18-pro/p/itm1",
+                    "verification_status": "VERIFIED",
+                    "freshness_status": "fresh",
+                    "retrieved_at": ve.utc_now_iso(),
+                }) as mock_fetch:
+                    res = client.post(f"/api/price-alerts/{aid}/check").get_json()
+                self.assertEqual(res["outcome"], "unavailable")
+                self.assertIn("Amazon India", mock_fetch.call_args.args[1])
+
+                # PARTIALLY_VERIFIED offer must also be rejected
+                with patch.object(backend, "fetch_shopping_price", return_value={
+                    "price": 129000.0,
+                    "source": "Amazon India",
+                    "title": "Apple iPhone 18 Pro",
+                    "variant": "256 GB • Burgundy",
+                    "url": "https://www.amazon.in/dp/B0REAL18PB",
+                    "verification_status": "PARTIALLY_VERIFIED",
+                    "freshness_status": "fresh",
+                    "retrieved_at": ve.utc_now_iso(),
+                }):
+                    res_part = client.post(f"/api/price-alerts/{aid}/check").get_json()
+                self.assertEqual(res_part["outcome"], "unavailable")
 
 
 if __name__ == "__main__":

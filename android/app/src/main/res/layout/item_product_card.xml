@@ -155,7 +155,37 @@
                 android:layout_marginTop="2dp"
                 android:textColor="@color/muted_text"
                 android:textSize="11.5sp"
-                android:text="Verified Price" />
+                android:text="Retailer price verified" />
+
+            <TextView
+                android:id="@+id/tvProductSellerAvailability"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="3dp"
+                android:textColor="@color/ink_text"
+                android:textSize="11.5sp"
+                android:visibility="gone"
+                android:text="Seller: Amazon • In stock" />
+
+            <TextView
+                android:id="@+id/tvProductConditionalDiscounts"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="3dp"
+                android:textColor="#B45309"
+                android:textSize="11sp"
+                android:visibility="gone"
+                android:text="Conditional bank offers available" />
+
+            <TextView
+                android:id="@+id/tvRetailerUnavailableNote"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:textColor="#475569"
+                android:textSize="11sp"
+                android:visibility="gone"
+                android:text="Retailer status details" />
 
             <TextView
                 android:id="@+id/tvVariantComparisonNote"
@@ -301,7 +331,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="44dp"
                 android:layout_marginTop="8dp"
-                android:text="Visit Retailer"
+                android:text="Open retailer listing"
                 android:textSize="13sp"
                 app:icon="@drawable/ic_open_in_new"
                 app:iconSize="16dp"

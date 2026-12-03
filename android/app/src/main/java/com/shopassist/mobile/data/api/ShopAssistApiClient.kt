@@ -14,6 +14,7 @@ import com.shopassist.mobile.data.models.PriceUpdateEvent
 import com.shopassist.mobile.data.models.ProductResearchResponse
 import com.shopassist.mobile.data.models.ProductSearchResult
 import com.shopassist.mobile.data.models.RetailerOffer
+import com.shopassist.mobile.data.models.RetailerStatusInfo
 import com.shopassist.mobile.data.models.ServerHealth
 import com.shopassist.mobile.data.models.SourceEvidence
 import com.shopassist.mobile.data.models.SourceLink
@@ -316,7 +317,7 @@ object ShopAssistApiClient {
         return list
     }
 
-    private fun JSONArray?.toRetailerOffers(): List<RetailerOffer> {
+    private fun JSONArray?.toRetailerOffers(defaultDirectRetailer: Boolean = true): List<RetailerOffer> {
         if (this == null) return emptyList()
         val list = ArrayList<RetailerOffer>(length())
         for (i in 0 until length()) {
@@ -348,16 +349,47 @@ object ShopAssistApiClient {
                     colour = obj.optSafeString("colour"),
                     condition = obj.optSafeString("condition"),
                     modelNumber = obj.optSafeString("model_number"),
-                    directRetailer = obj.optBoolean("direct_retailer", true),
+                    directRetailer = obj.optBoolean("direct_retailer", defaultDirectRetailer),
                     originalPrice = obj.optSafePositiveDouble("original_price"),
                     originalPriceDisplay = obj.optSafeString("original_price_display"),
                     rating = obj.optSafePositiveDouble("rating"),
                     reviews = obj.optSafeInt("reviews"),
-                    variantSpecified = obj.optBoolean("variant_specified", false)
+                    variantSpecified = obj.optBoolean("variant_specified", false),
+                    sellerName = obj.optSafeString("seller_name"),
+                    sourceType = obj.optSafeString("source_type"),
+                    sourceTitle = obj.optSafeString("source_title"),
+                    extractionMethod = obj.optSafeString("extraction_method"),
+                    freshnessStatus = obj.optSafeString("freshness_status"),
+                    variantMatchStatus = obj.optSafeString("variant_match_status"),
+                    unavailableReason = obj.optSafeString("unavailable_reason"),
+                    conditionalDiscounts = obj.optJSONArray("conditional_discounts").toStringList(),
+                    inStock = obj.optBoolean("in_stock", true),
+                    mentionedRetailer = obj.optSafeString("mentioned_retailer")
                 )
             )
         }
         return list
+    }
+
+    private fun JSONObject?.toRetailerStatuses(): Map<String, RetailerStatusInfo> {
+        if (this == null) return emptyMap()
+        val map = LinkedHashMap<String, RetailerStatusInfo>()
+        val keys = keys()
+        while (keys.hasNext()) {
+            val key = keys.next()
+            val stObj = optJSONObject(key) ?: continue
+            map[key] = RetailerStatusInfo(
+                retailerId = stObj.optSafeString("retailer_id") ?: key,
+                retailerName = stObj.optSafeString("retailer_name") ?: key,
+                tier = stObj.optSafeString("tier") ?: "tier1_direct",
+                status = stObj.optSafeString("status") ?: "unavailable",
+                errorReason = stObj.optSafeString("error_reason"),
+                retrievedAt = stObj.optSafeString("retrieved_at"),
+                checkedUrl = stObj.optSafeHttpUrl("checked_url"),
+                httpStatus = stObj.optSafeInt("http_status")
+            )
+        }
+        return map
     }
 
     private fun JSONArray?.toVerifiedFacts(): List<VerifiedFact> {
@@ -480,7 +512,15 @@ object ShopAssistApiClient {
                             modelNumber = obj.optSafeString("model_number"),
                             lowestVerifiedPrice = obj.optSafePositiveDouble("lowest_verified_price"),
                             highestVerifiedPrice = obj.optSafePositiveDouble("highest_verified_price"),
-                            variantComparisonNote = obj.optSafeString("variant_comparison_note")
+                            variantComparisonNote = obj.optSafeString("variant_comparison_note"),
+                            sellerName = obj.optSafeString("seller_name"),
+                            conditionalDiscounts = obj.optJSONArray("conditional_discounts").toStringList(),
+                            availability = obj.optSafeString("availability"),
+                            freshnessStatus = obj.optSafeString("freshness_status"),
+                            sourceType = obj.optSafeString("source_type"),
+                            extractionMethod = obj.optSafeString("extraction_method"),
+                            thirdPartyOffers = obj.optJSONArray("third_party_offers").toRetailerOffers(defaultDirectRetailer = false),
+                            retailerStatuses = obj.optJSONObject("retailer_statuses").toRetailerStatuses()
                         )
                     )
                 }

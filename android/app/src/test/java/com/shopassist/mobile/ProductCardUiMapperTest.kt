@@ -75,7 +75,9 @@ class ProductCardUiMapperTest {
         assertEquals(VerificationStyle.VERIFIED, ui.verificationStyle)
         assertEquals("Apple • iPhone 15 • Smartphone", ui.brandModelSubtitle)
         assertEquals("₹54,999 – ₹69,900", ui.priceText)
-        assertTrue(ui.priceSubtext.startsWith("Verified Price (2 offers)"))
+        assertTrue(ui.priceSubtext.startsWith("Retailer price verified (2 offers)"))
+        assertTrue(ui.priceSubtext.contains("IST"))
+        assertFalse(ui.priceSubtext.contains("UTC"))
         assertEquals(PriceStyle.VERIFIED, ui.priceStyle)
         assertEquals("★ 4.6 (250480 reviews)", ui.ratingText)
         assertTrue(ui.hasRealRating)
@@ -109,16 +111,17 @@ class ProductCardUiMapperTest {
         assertEquals(VerificationStyle.PARTIALLY_VERIFIED, ui.verificationStyle)
         assertEquals(PriceStyle.AI_ESTIMATE, ui.priceStyle)
         assertEquals("Est. ₹26,000–₹29,990 (Unverified Estimate)", ui.priceText)
-        assertFalse(ui.priceSubtext.contains("Verified Price"))
+        assertFalse(ui.priceSubtext.contains("Retailer price verified"))
         assertTrue(ui.priceSubtext.contains("Basis: Sony India launch MSRP reference"))
         assertTrue(ui.priceSubtext.contains("2026-09"))
+        assertFalse(ui.showVisitRetailer)
     }
 
     @Test
     fun `price unavailable and unreleased product display honest unavailable labels`() {
         val unavailableItem = ProductSearchResult(
             title = "Samsung Galaxy S24",
-            price = "Live price unavailable",
+            price = "Live retailer prices could not be verified.",
             store = "No verified retailer",
             thumbnail = "",
             productUrl = null,
@@ -131,7 +134,7 @@ class ProductCardUiMapperTest {
         val ui1 = ProductCardUiMapper.map(unavailableItem)
         assertEquals("Unavailable", ui1.verificationBadgeText)
         assertEquals(VerificationStyle.UNAVAILABLE, ui1.verificationStyle)
-        assertEquals("Live price unavailable", ui1.priceText)
+        assertEquals("Live retailer prices could not be verified.", ui1.priceText)
         assertEquals(PriceStyle.UNAVAILABLE, ui1.priceStyle)
         assertEquals("Rating unavailable", ui1.ratingText)
         assertFalse(ui1.showImage)
@@ -152,7 +155,7 @@ class ProductCardUiMapperTest {
     }
 
     @Test
-    fun `source url validation blocks unsafe schemes and hides Visit Retailer`() {
+    fun `source url validation blocks unsafe schemes and hides Open retailer listing`() {
         assertFalse(ProductCardUiMapper.isSafeHttpUrl("javascript:alert(1)"))
         assertFalse(ProductCardUiMapper.isSafeHttpUrl("ftp://example.com/file"))
         assertFalse(ProductCardUiMapper.isSafeHttpUrl(""))
@@ -227,6 +230,8 @@ class ProductCardUiMapperTest {
                     price = 54999.0,
                     priceDisplay = "₹54,999",
                     discount = "18% off",
+                    sellerName = "SuperComNet",
+                    conditionalDiscounts = listOf("₹4,000 Instant Discount on HDFC Credit Card"),
                     retrievedAt = "2026-12-02T05:30:00+00:00",
                     verificationStatus = "VERIFIED"
                 ),
@@ -238,6 +243,20 @@ class ProductCardUiMapperTest {
                     priceDisplay = "₹79,900",
                     retrievedAt = "2026-12-02T05:30:00+00:00",
                     verificationStatus = "PARTIALLY_VERIFIED"
+                )
+            ),
+            thirdPartyOffers = listOf(
+                RetailerOffer(
+                    retailer = "91mobiles",
+                    model = "Apple iPhone 15",
+                    variant = "128 GB",
+                    price = 52999.0,
+                    priceDisplay = "₹52,999",
+                    sourceName = "91mobiles",
+                    mentionedRetailer = "Flipkart",
+                    directRetailer = false,
+                    verificationStatus = "UNVERIFIED",
+                    productUrl = null
                 )
             ),
             verifiedFacts = listOf(
@@ -262,6 +281,8 @@ class ProductCardUiMapperTest {
         val ui = ProductCardUiMapper.map(product)
         assertEquals("Conflicting", ui.verificationBadgeText)
         assertEquals(VerificationStyle.CONFLICTING, ui.verificationStyle)
+        assertTrue(ui.conditionalDiscountsText?.contains("HDFC") == true)
+        assertEquals(1, ui.thirdPartyOffers.size)
 
         val details = ProductDetailsFormatter.formatDetailsBody(
             product,
@@ -269,8 +290,11 @@ class ProductCardUiMapperTest {
             disclaimer = "Verified against retrieved sources."
         )
         assertTrue(details.contains("RETAILER PRICE COMPARISON (2)"))
-        assertTrue(details.contains("Flipkart (128 GB): ₹54,999 • 18% off [Verified]"))
+        assertTrue(details.contains("Flipkart (128 GB): ₹54,999 • 18% off • Seller: SuperComNet [Verified]"))
+        assertTrue(details.contains("Conditional Offers: ₹4,000 Instant Discount on HDFC Credit Card"))
         assertTrue(details.contains("Croma (128 GB): ₹79,900 [Partially Verified]"))
+        assertTrue(details.contains("THIRD-PARTY COMPARISON REFERENCES (UNVERIFIED) (1)"))
+        assertTrue(details.contains("91mobiles (mentions Flipkart): ₹52,999 [Unverified reference]"))
         assertTrue(details.contains("FACT-LEVEL VERIFICATION"))
         assertTrue(details.contains("Processor: A16 Bionic [Verified]"))
         assertTrue(details.contains("Battery: 3349 mAh [Unverified]"))
@@ -280,6 +304,7 @@ class ProductCardUiMapperTest {
         assertTrue(details.contains("https://www.apple.com/in/iphone-15/"))
         assertTrue(details.contains("Supports: Brand: Apple, Processor: A16 Bionic"))
         assertTrue(details.contains("Filtered Out (3 irrelevant/mismatched results)"))
+        assertTrue(details.contains("IST"))
     }
 
     @Test
@@ -308,7 +333,7 @@ class ProductCardUiMapperTest {
     }
 
     @Test
-    fun `price alert item formatting handles target reached and check failure notices`() {
+    fun `price alert item formatting converts UTC timestamps to IST`() {
         val alert = PriceAlertItem(
             id = 7,
             product = "Sony WH-1000XM5",
@@ -320,8 +345,26 @@ class ProductCardUiMapperTest {
             alerted = true
         )
         assertEquals("₹28,000.00", AlertsAdapter.formatCurrency(alert.targetPrice))
-        assertEquals("2026-12-02 05:35:00", AlertsAdapter.formatDisplayTimestamp(alert.lastChecked))
-        assertEquals("2026-12-02 05:35:00", AlertsAdapter.formatDisplayTimestamp("2026-12-02T05:35:00.123456+00:00"))
+        assertEquals("02 Dec 2026, 11:05 AM IST", AlertsAdapter.formatDisplayTimestamp(alert.lastChecked))
+        assertEquals("02 Dec 2026, 11:05 AM IST", AlertsAdapter.formatDisplayTimestamp("2026-12-02T05:35:00.123456+00:00"))
         assertEquals("Not checked yet", AlertsAdapter.formatDisplayTimestamp(null))
+    }
+
+    @Test
+    fun `stale freshness status hides verified price and Open retailer listing button`() {
+        val staleProduct = ProductSearchResult(
+            title = "Apple MacBook Air M4 (16GB, 256GB)",
+            price = "₹99,900",
+            store = "Amazon India",
+            productUrl = "https://www.amazon.in/dp/B0MACAIRM4",
+            priceStatus = "verified_from_source",
+            verificationStatus = "VERIFIED",
+            freshnessStatus = "stale",
+            retrievedAt = "2026-12-01T05:30:00+00:00"
+        )
+        val ui = ProductCardUiMapper.map(staleProduct)
+        assertEquals(PriceStyle.UNAVAILABLE, ui.priceStyle)
+        assertEquals("Live retailer prices could not be verified.", ui.priceText)
+        assertFalse(ui.showVisitRetailer)
     }
 }

@@ -14,6 +14,17 @@ data class SourceEvidence(
     val retrievedAt: String? = null
 )
 
+data class RetailerStatusInfo(
+    val retailerId: String,
+    val retailerName: String,
+    val tier: String = "tier1_direct",
+    val status: String = "unavailable",
+    val errorReason: String? = null,
+    val retrievedAt: String? = null,
+    val checkedUrl: String? = null,
+    val httpStatus: Int? = null
+)
+
 data class RetailerOffer(
     val retailer: String,
     val model: String,
@@ -42,7 +53,17 @@ data class RetailerOffer(
     val originalPriceDisplay: String? = null,
     val rating: Double? = null,
     val reviews: Int? = null,
-    val variantSpecified: Boolean = false
+    val variantSpecified: Boolean = false,
+    val sellerName: String? = null,
+    val sourceType: String? = null,
+    val sourceTitle: String? = null,
+    val extractionMethod: String? = null,
+    val freshnessStatus: String? = null,
+    val variantMatchStatus: String? = null,
+    val unavailableReason: String? = null,
+    val conditionalDiscounts: List<String> = emptyList(),
+    val inStock: Boolean = true,
+    val mentionedRetailer: String? = null
 )
 
 data class VerifiedFact(
@@ -95,7 +116,15 @@ data class ProductSearchResult(
     val modelNumber: String? = null,
     val lowestVerifiedPrice: Double? = null,
     val highestVerifiedPrice: Double? = null,
-    val variantComparisonNote: String? = null
+    val variantComparisonNote: String? = null,
+    val sellerName: String? = null,
+    val conditionalDiscounts: List<String> = emptyList(),
+    val availability: String? = null,
+    val freshnessStatus: String? = null,
+    val sourceType: String? = null,
+    val extractionMethod: String? = null,
+    val thirdPartyOffers: List<RetailerOffer> = emptyList(),
+    val retailerStatuses: Map<String, RetailerStatusInfo> = emptyMap()
 )
 
 data class ProductResearchResponse(

@@ -10,6 +10,7 @@ import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.button.MaterialButton
 import com.shopassist.mobile.R
 import com.shopassist.mobile.data.models.PriceAlertItem
+import com.shopassist.mobile.ui.util.TimestampFormatter
 import java.util.Locale
 
 class AlertsAdapter(
@@ -30,11 +31,8 @@ class AlertsAdapter(
             if (isoString.isNullOrBlank() || isoString.equals("null", ignoreCase = true)) {
                 return "Not checked yet"
             }
-            return try {
-                isoString.replace("T", " ").substringBefore("+").substringBefore(".")
-            } catch (_: Exception) {
-                isoString
-            }
+            return TimestampFormatter.formatToIst(isoString)
+                ?: isoString.replace("T", " ").substringBefore("+").substringBefore(".")
         }
     }
 
