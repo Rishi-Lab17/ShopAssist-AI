@@ -1524,7 +1524,7 @@ def extract_retailer_offers(
         if src.source_tier in ("retailer", "official"):
             parsed_host = (urlparse(src.url).hostname or "").lower()
             parsed_path = (urlparse(src.url).path or "").lower()
-            if parsed_host.startswith(("news.", "newsroom.", "press.", "blog.")) or "/newsroom/" in parsed_path:
+            if parsed_host.startswith(("news.", "newsroom.", "press.", "blog.", "support.", "help.", "docs.")) or "/newsroom/" in parsed_path:
                 continue
 
             snippet = src.snippet
@@ -2372,13 +2372,13 @@ def _retrieve_evidence_for_target(
         not is_discovery
         and not any(o["currency"] == "INR" for o in offers)
         and provider.name in ("tavily_keyless", "tavily", "serper", "brave")
-        and (not include_domains or "flipkart.com" in {d.lower().lstrip("www.") for d in include_domains})
+        and (not store_domains or "flipkart.com" in {d.lower().lstrip("www.") for d in store_domains})
     ):
         try:
             fk_sources, fk_imgs = FlipkartCatalogProvider().search(
                 target_query,
                 max_results=4,
-                include_domains=include_domains,
+                include_domains=store_domains,
                 include_images=True,
                 gl="in",
             )

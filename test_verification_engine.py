@@ -842,9 +842,39 @@ class VerificationEngineTests(unittest.TestCase):
             source_name="Reliance Digital",
             tier="retailer",
         )
-        # Newsroom URL produces 0 retail offers
+        # Newsroom and support URLs produce 0 retail offers
         news_offers, _ = ve.extract_retailer_offers("Samsung Galaxy S24 256 GB", [s_news])
         self.assertEqual(news_offers, [])
+        s_support = make_source(
+            "Apple iPhone 15 - Technical Specifications",
+            "https://support.apple.com/en-us/111831",
+            "Apple iPhone 15 specs and model ₹111,831",
+            source_name="Apple Official",
+            tier="official",
+        )
+        support_offers, _ = ve.extract_retailer_offers("Apple iPhone 15 Blue 128 GB", [s_support])
+        self.assertEqual(support_offers, [])
+
+        # Zero INR offer from TavilySearchProvider triggers FlipkartCatalogProvider INR supplement cleanly
+        fk_src = make_source(
+            "Samsung Galaxy S24 5G (Onyx Black, 256 GB)",
+            "https://www.flipkart.com/samsung-galaxy-s24-5g/p/itm1",
+            "Samsung Galaxy S24 256 GB ₹55,999",
+            source_name="Flipkart",
+            tier="retailer",
+            retailer_price=55999.0,
+            price_display="₹55,999",
+            is_shopping_listing=True,
+        )
+        with patch.object(ve.TavilySearchProvider, "search", return_value=([s_news], [])):
+            with patch.object(ve.FlipkartCatalogProvider, "search", return_value=([fk_src], [])):
+                sup_res, sup_status = ve.run_verified_product_research(
+                    "Samsung Galaxy S24 256 GB",
+                    provider=ve.TavilySearchProvider(),
+                    gemini_client=None,
+                )
+                self.assertEqual(sup_status, 200)
+                self.assertEqual(sup_res["items"][0]["lowest_verified_price"], 55999.0)
 
         # EMI ₹6,999/month is stripped so Vijay Sales gets real ₹62,490; sub-22% outlier also suppressed
         ip_offers, _ = ve.extract_retailer_offers("Apple iPhone 15 Blue 128 GB", [s_emi, s_fk, s_rel])
