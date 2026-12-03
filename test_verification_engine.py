@@ -812,6 +812,48 @@ class VerificationEngineTests(unittest.TestCase):
         self.assertEqual(cmp_res["query_type"], "product_comparison")
         self.assertEqual(len(cmp_res["items"]), 2)
 
+    # 20. EMI/discount amounts, newsroom press URLs, and extreme sub-22% outlier offers are never shown as checkout prices
+    def test_20_emi_newsroom_and_outlier_price_filtering(self):
+        s_news = make_source(
+            "Samsung Galaxy S24 5G (256 GB)",
+            "https://news.samsung.com/us/galaxy-s24-launch/",
+            "Samsung Galaxy S24 256 GB launch price $1,299.99 with Galaxy AI.",
+            source_name="Samsung Official",
+            tier="official",
+        )
+        s_emi = make_source(
+            "Apple iPhone 15 (Blue, 128 GB)",
+            "https://www.vijaysales.com/p/iphone-15-blue-128",
+            "Apple iPhone 15 Blue 128 GB starting at ₹6,999/month No Cost EMI. Offer price ₹62,490.",
+            source_name="Vijay Sales",
+            tier="retailer",
+        )
+        s_fk = make_source(
+            "Apple iPhone 15 (Blue, 128 GB)",
+            "https://www.flipkart.com/apple-iphone-15-blue-128-gb/p/itm1",
+            "Apple iPhone 15 Blue 128 GB ₹66,499",
+            source_name="Flipkart",
+            tier="retailer",
+        )
+        s_rel = make_source(
+            "Apple iPhone 15 128GB Blue",
+            "https://www.reliancedigital.in/apple-iphone-15-128gb-blue/p/2",
+            "Apple iPhone 15 Blue 128 GB ₹59,900",
+            source_name="Reliance Digital",
+            tier="retailer",
+        )
+        # Newsroom URL produces 0 retail offers
+        news_offers, _ = ve.extract_retailer_offers("Samsung Galaxy S24 256 GB", [s_news])
+        self.assertEqual(news_offers, [])
+
+        # EMI ₹6,999/month is stripped so Vijay Sales gets real ₹62,490; sub-22% outlier also suppressed
+        ip_offers, _ = ve.extract_retailer_offers("Apple iPhone 15 Blue 128 GB", [s_emi, s_fk, s_rel])
+        prices = [o["price"] for o in ip_offers]
+        self.assertNotIn(6999.0, prices)
+        self.assertIn(62490.0, prices)
+        self.assertIn(66499.0, prices)
+        self.assertIn(59900.0, prices)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

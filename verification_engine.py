@@ -1522,6 +1522,11 @@ def extract_retailer_offers(
 
         # Case B: Official or Retailer direct listing snippet (Flipkart, Amazon, Croma, Sony India, boAt, Apple)
         if src.source_tier in ("retailer", "official"):
+            parsed_host = (urlparse(src.url).hostname or "").lower()
+            parsed_path = (urlparse(src.url).path or "").lower()
+            if parsed_host.startswith(("news.", "newsroom.", "press.", "blog.")) or "/newsroom/" in parsed_path:
+                continue
+
             snippet = src.snippet
             title_and_snippet = f"{src.title} {snippet}"
             if "out of stock" in snippet.lower() or "currently unavailable" in snippet.lower():
@@ -1542,7 +1547,8 @@ def extract_retailer_offers(
                         continue
 
             cleaned_for_price = re.sub(
-                r"\+?\s*[₹$]\s*[\d,]+\s*(?:protect promise fee|shipping|delivery fee)|(?:EMI|from|protect promise fee|exchange|cashback|save|discount)[^₹$\n]{0,25}[₹$]\s*[\d,]+",
+                r"\+?\s*[₹$]\s*[\d,]+(?:\.\d{1,2})?\s*(?:/\s*(?:mo|month|m)\b|per\s+month|p\.?m\.?|EMI\b|off\b|discount\b|cashback\b|bonus\b|protect\s+promise(?:\s+fee)?|shipping|delivery\s+fee)|"
+                r"(?:EMI|no\s*cost\s*EMI|install?ment|bank\s+offer|instant\s+discount|cashback|exchange(?:\s+bonus)?|save|flat|get\s+up\s*to|up\s*to|upto|starting\s+(?:at|from)|from|worth|benefit|protect\s+promise\s+fee)[^₹$\n.;!]{0,45}[₹$]\s*[\d,]+(?:\.\d{1,2})?",
                 " ",
                 snippet_window,
                 flags=re.IGNORECASE,
@@ -1559,6 +1565,9 @@ def extract_retailer_offers(
                 if max_budget_inr and cur == "INR" and val > max_budget_inr * 1.05:
                     continue
                 extracted_prices.append((val, cur))
+
+            if any(c == "INR" for _, c in extracted_prices):
+                extracted_prices = [(v, c) for v, c in extracted_prices if c == "INR"]
 
             if extracted_prices:
                 chosen_val, chosen_cur = extracted_prices[0]
@@ -1674,6 +1683,17 @@ def extract_retailer_offers(
                             "retrieved_at": src.retrieved_at,
                             "verification_status": "PARTIALLY_VERIFIED",
                         })
+
+    # Prefer INR offers exclusively when any INR offer is available, and drop extreme sub-22% EMI/accessory outliers
+    if any(o["currency"] == "INR" for o in offers):
+        offers = [o for o in offers if o["currency"] == "INR"]
+        if len(offers) >= 2:
+            sorted_p = sorted(o["price"] for o in offers)
+            median_p = sorted_p[len(sorted_p) // 2]
+            if median_p > 10_000:
+                filtered_offers = [o for o in offers if o["price"] >= median_p * 0.22]
+                if filtered_offers:
+                    offers = filtered_offers
 
     # Sort offers: direct verified retailers first, then lowest price within currency
     offers.sort(key=lambda o: (0 if o["verification_status"] == "VERIFIED" else 1, 0 if o["currency"] == "INR" else 1, o["price"]))
@@ -2346,6 +2366,44 @@ def _retrieve_evidence_for_target(
         max_budget_inr=max_budget_inr,
         is_discovery=is_discovery,
     )
+
+    # If live India search yielded 0 INR offers (e.g., US newsroom USD only) and store allows Flipkart, supplement with Flipkart catalog
+    if (
+        not is_discovery
+        and not any(o["currency"] == "INR" for o in offers)
+        and provider.name in ("tavily_keyless", "tavily", "serper", "brave")
+        and (not include_domains or "flipkart.com" in {d.lower().lstrip("www.") for d in include_domains})
+    ):
+        try:
+            fk_sources, fk_imgs = FlipkartCatalogProvider().search(
+                target_query,
+                max_results=4,
+                include_domains=include_domains,
+                include_images=True,
+                gl="in",
+            )
+            seen_urls = {s.url for s in matched_sources}
+            added_fk = False
+            for fs in fk_sources:
+                if fs.url in seen_urls:
+                    continue
+                ok, _ = evaluate_candidate_match(target_query, fs.title, fs.snippet, fs.url, is_discovery=False)
+                if ok:
+                    matched_sources.append(fs)
+                    seen_urls.add(fs.url)
+                    added_fk = True
+            for fi in fk_imgs:
+                if fi not in images:
+                    images.append(fi)
+            if added_fk:
+                offers, offer_meta = extract_retailer_offers(
+                    target_query=target_query,
+                    sources=matched_sources,
+                    max_budget_inr=max_budget_inr,
+                    is_discovery=is_discovery,
+                )
+        except SearchProviderError:
+            pass
 
     retrieved_at = matched_sources[0].retrieved_at if matched_sources else utc_now_iso()
     evidence_hash_input = "|".join(f"{s.url}:{s.retrieved_at}" for s in matched_sources)
